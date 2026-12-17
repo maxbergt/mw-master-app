@@ -285,7 +285,7 @@ Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal;
 - **Daten** (privat, kv-Schlüssel `thesisplan`, im Backup enthalten; ein Plan pro Nutzer):
   - Plan: Titel, Start, Abgabeziel (`target_submission`), harte Deadline, Versionsbezeichnung (z. B. „v1“).
   - Arbeitspakete: ID (z. B. „WP1“), Name, Farbe (#RRGGBB).
-  - Einträge: ID (z. B. „3.1“), Arbeitspaket, Name, Start, Ende (einschließlich), Art `work` | `compute` | `buffer`, optionale Notiz. `compute` sind Rechenläufe auf dem Cluster, die unbeaufsichtigt laufen und Sperrzeiten überlappen dürfen.
+  - Einträge: ID (z. B. „3.1“), Arbeitspaket, Name, Start, Ende (einschließlich), Art `work` | `compute` | `buffer`, optionale Notiz, optional Vorgänger (`depends_on`, Liste von Eintrags-IDs) und Fortschritt (`progress`, 0–100 %). `compute` sind Rechenläufe auf dem Cluster, die unbeaufsichtigt laufen und Sperrzeiten überlappen dürfen.
   - Meilensteine: ID (z. B. „M1“), Name, Datum.
   - Sperrzeiten: Name, Start, Ende, Art `exam prep` | `exam` | `vacation` | `other`.
 - **Prüfungstage automatisch:** Prüfungen aus 4.8 erscheinen als Sperrzeit der Art `exam`, und zwar nur sichere Termine (eigener Termin oder echter Termin aus TUMonline) von Belegungen mit Status Idee, geplant oder angemeldet, keine Schätzungen. Termine am selben Tag werden zu einem Band zusammengefasst. Abschaltbar; Prüfungsvorbereitung und Urlaub werden von Hand eingetragen.
@@ -294,7 +294,10 @@ Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal;
   - Sperrzeiten als senkrechte Bänder über das ganze Diagramm, oben beschriftet; Prüfungstage kräftiger als Prüfungsvorbereitung.
   - Heute-Linie, Linien für Abgabeziel und Deadline, Legende.
   - Alle Beschriftungen im Diagramm sind englisch, die Formulare deutsch. Das Diagramm ist immer hell (wie im Export).
-- **Darstellung** (Zahnrad, kv-Schlüssel `thesisansicht`): Prüfungstage übernehmen, Heute-Linie, Abgabe-Linien, Notizen neben den Balken. Gilt für Ansicht und Export.
+- **Abhängigkeiten** (Ende → Anfang): Ein Eintrag mit Vorgängern beginnt frühestens am Tag nach deren Ende. Wird ein Eintrag in der App (Formular oder Ziehen) später gelegt oder verlängert, rutschen seine Nachfolger mit, über ganze Ketten, mit gleicher Länge; nach vorne gezogen werden sie nie. Mitverschobene Einträge werden kurz gemeldet. Im Diagramm Pfeile vom Ende des Vorgängers zum Anfang des Nachfolgers, rot wenn der Nachfolger zu früh beginnt (z. B. nach einem Import). Kreise, unbekannte IDs und Selbstbezüge werden abgelehnt; eine geänderte Eintrags-ID wird in den Vorgängerlisten mitgeändert, ein gelöschter Eintrag aus ihnen entfernt.
+- **Fortschritt:** gefüllter Anteil des Balkens (bei `work` ist der Rest blasser), dahinter „x %“.
+- **Rückgängig/Wiederholen:** Strg+Z / Strg+Y (oder Strg+Umschalt+Z) und zwei Knöpfe, für alle Änderungen in der App (bis 100 Schritte, nur solange die App läuft). Nicht in Eingabefeldern und Formularen. Eine Änderung von außen (Plandatei) beginnt einen neuen Verlauf, damit Strg+Z sie nicht unbemerkt zurücknimmt.
+- **Darstellung** (Zahnrad, kv-Schlüssel `thesisansicht`): Prüfungstage übernehmen, Heute-Linie, Abgabe-Linien, Notizen neben den Balken, Abhängigkeiten, Fortschritt. Gilt für Ansicht und Export.
 - **Bearbeiten:** Hinzufügen, Bearbeiten und Löschen von Arbeitspaketen, Einträgen, Meilensteinen und Sperrzeiten über einfache Formulare; Klick auf einen Balken oder Meilenstein öffnet ihn. **Drag & Drop:** Balken mit der Maus tageweise verschieben, an den Enden Start oder Ende ziehen (ein Ende kommt nie am anderen vorbei), Meilensteine verschieben; während des Ziehens steht der neue Zeitraum neben dem Balken. Ein Klick ohne Bewegung öffnet das Formular. Jede Änderung wird geprüft wie ein Import (unten); eine geänderte Arbeitspaket-ID nimmt ihre Einträge mit, ein gelöschtes Arbeitspaket löscht seine Einträge (nach Rückfrage).
 - **Import/Export JSON:** der ganze Plan als eine Datei; Datumsangaben ISO, Enddaten einschließlich:
   ```json
@@ -309,7 +312,7 @@ Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal;
                  "kind": "vacation"}]
   }
   ```
-  Beim Import wird die ganze Datei geprüft (gültige Daten, Ende nicht vor Start, Deadline nicht vor Start, Abgabeziel nicht nach der Deadline, bekannte Arten, Farbe #RRGGBB, Arbeitspaket existiert, IDs eindeutig). Fehler werden alle aufgelistet und nichts wird übernommen. Ein gültiger Import ersetzt den aktuellen Plan nach einer Rückfrage. Fehlt `note`, gilt „“; unbekannte Felder werden ignoriert.
+  Optional pro Eintrag: `"depends_on": ["2.1"]` und `"progress": 40`; beim Export nur geschrieben, wenn gesetzt. Beim Import wird die ganze Datei geprüft (gültige Daten, Ende nicht vor Start, Deadline nicht vor Start, Abgabeziel nicht nach der Deadline, bekannte Arten, Farbe #RRGGBB, Arbeitspaket existiert, IDs eindeutig). Fehler werden alle aufgelistet und nichts wird übernommen. Ein gültiger Import ersetzt den aktuellen Plan nach einer Rückfrage. Fehlt `note`, gilt „“; unbekannte Felder werden ignoriert.
 - **Plandatei (Datei-Sync):** Der Plan lässt sich mit einer JSON-Datei im Import/Export-Format verknüpfen (neu anlegen aus dem aktuellen Plan oder vorhandene Datei übernehmen), z. B. in einem Ordner, auf den Claude Zugriff hat. Dann ist die Datei die Quelle:
   - Die App liest die Datei alle 2 Sekunden und beim Fokussieren des Fensters (solange der Bereich eingeschaltet ist). Ist sie anders als zuletzt gesehen und gültig, wird sie übernommen; eine nur anders formatierte Datei gilt als unverändert.
   - Jede Änderung in der App wird sofort in die Datei geschrieben (Format wie beim Export, 2 Leerzeichen eingerückt).
@@ -317,7 +320,7 @@ Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal;
   - Eine fehlerhafte Datei wird nicht übernommen; angezeigt wird der letzte gültige Stand mit den Fehlern, bis die Datei wieder gültig ist. Eine fehlende Datei legt die nächste Änderung in der App neu an.
   - Der Pfad gilt pro Rechner (Einstellung `thesisDatei`, bleibt beim Wiederherstellen eines Backups erhalten). Den Plan löschen löst die Verknüpfung, die Datei bleibt. In den geteilten Ordner wird nie geschrieben.
 - **Export PNG und PDF:** das Diagramm wie angezeigt. PNG in doppelter Auflösung; PDF als Vektorgrafik (jsPDF + svg2pdf.js) auf einer A4-Seite quer, auf die Seite skaliert. Gespeichert wird über den Dateidialog, nie in den geteilten Ordner.
-- **Nicht in dieser Version:** Abhängigkeiten, Fortschritt / Soll-Ist, mehrere Versionen nebeneinander, Aufwands- oder Stundenrechnung, Abgleich mit Kalender oder Todoist.
+- **Nicht in dieser Version:** Soll-Ist-Vergleich, mehrere Versionen nebeneinander, Aufwands- oder Stundenrechnung, Abgleich mit Kalender oder Todoist.
 
 ---
 

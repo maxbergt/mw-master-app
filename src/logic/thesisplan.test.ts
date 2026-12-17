@@ -7,8 +7,10 @@ import {
   dateiname,
   datumEn,
   exportiere,
+  findeZyklus,
   ganttLayout,
   gleicheDateiAb,
+  idListe,
   importiere,
   isoWoche,
   istIsoDatum,
@@ -18,6 +20,7 @@ import {
   naechsteItemId,
   pruefePlan,
   pruefungsTage,
+  schiebeNachfolger,
   tageAusPixeln,
   verschiebe,
   TAG_BREITE,
@@ -335,4 +338,91 @@ test("drag & drop: whole days, edges never cross", () => {
   assert.deepEqual(verschiebe(it, 9, "start"), { start: "2027-01-14", end: "2027-01-14" }, "start stops at the end");
   assert.deepEqual(verschiebe(it, -9, "ende"), { start: "2027-01-10", end: "2027-01-10" }, "end stops at the start");
   assert.deepEqual(verschiebe(it, 5, "ende"), { start: "2027-01-10", end: "2027-01-19" });
+});
+
+// ---------------- dependencies and progress ----------------
+
+function mitAbh(): ThesisPlan {
+  const p = beispiel();
+  p.items = [
+    { id: "1.1", wp: "WP1", name: "A", start: "2027-01-04", end: "2027-01-08", kind: "work", note: "" },
+    { id: "1.2", wp: "WP1", name: "B", start: "2027-01-11", end: "2027-01-15", kind: "work", note: "", depends_on: ["1.1"] },
+    { id: "2.1", wp: "WP2", name: "C", start: "2027-01-16", end: "2027-01-20", kind: "compute", note: "", depends_on: ["1.2"], progress: 40 },
+    { id: "2.2", wp: "WP2", name: "D", start: "2027-03-01", end: "2027-03-05", kind: "work", note: "", depends_on: ["1.1", "1.2"] },
+  ];
+  return p;
+}
+
+test("depends_on and progress are optional, checked and only written when set", () => {
+  const p = mitAbh();
+  const r = importiere(exportiere(p));
+  assert.deepEqual(r.fehler, []);
+  assert.deepEqual(r.plan, p);
+  const text = exportiere(p);
+  assert.ok(!JSON.parse(text).items[0].depends_on && !("progress" in JSON.parse(text).items[0]));
+  const roh = JSON.parse(text);
+  roh.items[0].depends_on = ["1.2"]; // 1.2 depends on 1.1 → cycle
+  roh.items[2].progress = 120;
+  roh.items[3].depends_on = ["9.9"];
+  const alle = pruefePlan(roh).fehler.join("\n");
+  for (const e of ["im Kreis", "„9.9“ gibt es nicht", "0 bis 100"]) assert.ok(alle.includes(e), `${e}\n${alle}`);
+  const keineListe = JSON.parse(text);
+  keineListe.items[3].depends_on = "1.1";
+  assert.ok(pruefePlan(keineListe).fehler.some((f) => f.includes("Liste von Eintrags-IDs")));
+  const selbst = JSON.parse(text);
+  selbst.items[0].depends_on = ["1.1"];
+  assert.ok(pruefePlan(selbst).fehler.some((f) => f.includes("von sich selbst")));
+  const null_ = JSON.parse(text);
+  null_.items[2].progress = 0;
+  assert.ok(!("progress" in pruefePlan(null_).plan!.items[2]), "0 % is the same as none");
+});
+
+test("cycles are found", () => {
+  assert.equal(findeZyklus([{ id: "a", depends_on: ["b"] }, { id: "b" }]), null);
+  const z = findeZyklus([{ id: "a", depends_on: ["c"] }, { id: "b", depends_on: ["a"] }, { id: "c", depends_on: ["b"] }]);
+  assert.ok(z && z.length === 4 && z[0] === z[3]);
+});
+
+test("moving an item pushes its successors along the chain, keeping their length; never pulls them earlier", () => {
+  const p = mitAbh();
+  p.items[0] = { ...p.items[0], end: "2027-01-12" }; // A now ends on Tue 12 Jan
+  const r = schiebeNachfolger(p, ["1.1"]);
+  const by = (id: string) => r.plan.items.find((i) => i.id === id)!;
+  assert.deepEqual([by("1.2").start, by("1.2").end], ["2027-01-13", "2027-01-17"]);
+  assert.deepEqual([by("2.1").start, by("2.1").end], ["2027-01-18", "2027-01-22"], "pushed through the chain");
+  assert.equal(by("2.2").start, "2027-03-01", "far enough away");
+  assert.deepEqual(r.verschoben, ["1.2", "2.1"]);
+
+  p.items[0] = { ...p.items[0], end: "2027-01-20" };
+  const r2 = schiebeNachfolger(p, ["1.1"]);
+  const by2 = (id: string) => r2.plan.items.find((i) => i.id === id)!;
+  assert.deepEqual([by2("1.2").start, by2("1.2").end], ["2027-01-21", "2027-01-25"]);
+  assert.deepEqual([by2("2.1").start, by2("2.1").end], ["2027-01-26", "2027-01-30"], "chain");
+  assert.deepEqual(r2.verschoben.sort(), ["1.2", "2.1"]);
+
+  const frueher = mitAbh();
+  frueher.items[0] = { ...frueher.items[0], start: "2026-12-28", end: "2027-01-01" };
+  assert.deepEqual(schiebeNachfolger(frueher, ["1.1"]).verschoben, [], "earlier: successors stay");
+});
+
+test("ids from a typed list", () => {
+  assert.deepEqual(idListe(" 2.1, 2.3;3.1  2.1 "), ["2.1", "2.3", "3.1"]);
+  assert.deepEqual(idListe(""), []);
+});
+
+test("arrows go from the end of the predecessor to the start of the successor, around when adjacent", () => {
+  const l = ganttLayout(mitAbh(), opt);
+  assert.equal(l.pfeile.length, 4);
+  const ab = l.pfeile.find((x) => x.von === "1.1" && x.nach === "1.2")!;
+  const a = l.balken.find((b) => b.item.id === "1.1")!;
+  const b = l.balken.find((x) => x.item.id === "1.2")!;
+  assert.deepEqual(ab.punkte[0], [a.x + a.w, a.y + a.h / 2]);
+  assert.deepEqual(ab.punkte.at(-1), [b.x, b.y + b.h / 2]);
+  assert.equal(ab.punkte.length, 4, "a weekend in between: simple elbow");
+  // (1.2 ends Fri 15, 2.1 starts Sat 16)
+  const bc = l.pfeile.find((x) => x.nach === "2.1")!;
+  assert.equal(bc.punkte.length, 6, "next day: routed around");
+  assert.ok(!bc.verletzt);
+  const ohne = ganttLayout(mitAbh(), { ...opt, ansicht: { ...DEFAULT_THESIS_ANSICHT, abhaengigkeiten: false } });
+  assert.deepEqual(ohne.pfeile, []);
 });

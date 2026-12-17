@@ -49,6 +49,8 @@ function zeitraum(start: string, end: string): string {
 interface Props {
   plan: ThesisPlan;
   layout: GanttLayout;
+  /** Show progress as the filled part of a bar. */
+  fortschritt?: boolean;
   onItem?: (item: PlanItem) => void;
   onMilestone?: (ms: Milestone) => void;
   /** Drag & drop: new dates of an item (moved or one edge dragged). Without it the chart is static. */
@@ -68,7 +70,7 @@ interface Zug {
 /** Width of the grab zones at both ends of a bar (px). */
 const RAND_GRIFF = 6;
 
-export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({ plan, layout: l, onItem, onMilestone, onItemDates, onMilestoneDate }, ref) {
+export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({ plan, layout: l, fortschritt = true, onItem, onMilestone, onItemDates, onMilestoneDate }, ref) {
   const [zug, setZug] = useState<Zug | null>(null);
   // Pointer handling: a press without a move of at least one day is a click (opens the form).
   const greifen = (e: ReactPointerEvent<SVGElement>, art: Zug["art"], id: string, modus: ZiehModus) => {
@@ -116,6 +118,32 @@ export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({
     },
     { label: "Buffer", zeichen: (x, y) => <rect x={x} y={y - 5} width={18} height={10} rx={2} fill="url(#hatch-buffer)" stroke={BUFFER} strokeWidth={1} /> },
     { label: "Milestone", zeichen: (x, y) => <polygon points={`${x + 9},${y - 6} ${x + 15},${y} ${x + 9},${y + 6} ${x + 3},${y}`} fill={INK} /> },
+    ...(l.pfeile.length
+      ? [
+          {
+            label: "Dependency",
+            zeichen: (x: number, y: number) => (
+              <g>
+                <polyline points={`${x},${y - 4} ${x + 6},${y - 4} ${x + 6},${y + 3} ${x + 13},${y + 3}`} fill="none" stroke="#5A6778" strokeWidth={1} />
+                <polygon points={`${x + 18},${y + 3} ${x + 13},${y} ${x + 13},${y + 6}`} fill="#5A6778" />
+              </g>
+            ),
+          },
+        ]
+      : []),
+    ...(fortschritt && plan.items.some((i) => i.progress)
+      ? [
+          {
+            label: "Progress",
+            zeichen: (x: number, y: number) => (
+              <g>
+                <rect x={x} y={y - 5} width={18} height={10} rx={2} fill={MUTED} fillOpacity={0.38} />
+                <rect x={x} y={y - 5} width={11} height={10} rx={2} fill={MUTED} />
+              </g>
+            ),
+          },
+        ]
+      : []),
     ...(["exam", "exam prep", "vacation", "other"] as BlockedKind[]).map((k) => ({
       label: BAND_STIL[k].label,
       zeichen: (x: number, y: number) => <rect x={x} y={y - 6} width={14} height={12} fill={BAND_STIL[k].fill} fillOpacity={BAND_STIL[k].opacity} />,
@@ -243,6 +271,18 @@ export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({
         );
       })}
 
+      {/* dependency arrows (red when the successor starts before its predecessor ends) */}
+      {l.pfeile.map((p) => {
+        const farbe = p.verletzt ? "#D03B3B" : "#5A6778";
+        const [ex, ey] = p.punkte[p.punkte.length - 1];
+        return (
+          <g key={`dep-${p.von}-${p.nach}`} pointerEvents="none">
+            <polyline points={p.punkte.map(([px, py]) => `${px},${py}`).join(" ")} fill="none" stroke={farbe} strokeWidth={1} strokeOpacity={0.85} />
+            <polygon points={`${ex},${ey} ${ex - 5},${ey - 3} ${ex - 5},${ey + 3}`} fill={farbe} />
+          </g>
+        );
+      })}
+
       {/* bars (draggable: middle moves, the ends change start or end) */}
       {l.balken.map((b) => {
         const it = b.item;
@@ -290,11 +330,31 @@ export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({
               stroke={stroke}
               strokeWidth={b.kind === "compute" ? 1.4 : stroke ? 1 : undefined}
               opacity={aktiv ? 0.75 : undefined}
+              fillOpacity={fortschritt && it.progress && b.kind === "work" ? 0.38 : undefined}
               style={ziehbar ? { cursor: aktiv ? "grabbing" : "grab", touchAction: "none" } : onItem ? { cursor: "pointer" } : undefined}
               {...(ziehbar ? griff("verschieben") : klick(onItem && (() => onItem(it))))}
             >
               {aktiv ? null : <title>{titel}</title>}
             </rect>
+            {fortschritt && it.progress ? (
+              <>
+                <rect
+                  x={x}
+                  y={b.y}
+                  width={(w * Math.min(100, it.progress)) / 100}
+                  height={b.h}
+                  rx={2}
+                  fill={b.kind === "buffer" ? BUFFER : b.farbe}
+                  fillOpacity={b.kind === "work" ? 1 : 0.6}
+                  pointerEvents="none"
+                />
+                {aktiv ? null : (
+                  <text x={x + w + 4} y={b.y + b.h - 2} fontSize={9} fill={MUTED} pointerEvents="none">
+                    {`${it.progress}%`}
+                  </text>
+                )}
+              </>
+            ) : null}
             {mitRaendern ? (
               <>
                 <rect x={x - 2} y={b.y - 2} width={RAND_GRIFF} height={b.h + 4} fill="transparent" style={{ cursor: "ew-resize", touchAction: "none" }} {...griff("start")} />

@@ -108,6 +108,10 @@ interface Store {
   verworfeneVersionSpeichern(): Promise<void>;
   /** After a conflict: keep the file's version and close the notice. */
   verworfeneVersionVerwerfen(): void;
+  /** Undo/redo of app edits to the thesis plan (Strg+Z / Strg+Y). */
+  thesisVerlauf: { zurueck: number; vor: number };
+  thesisRueckgaengig(): Promise<void>;
+  thesisWiederholen(): Promise<void>;
   backupJetzt(): Promise<void>;
   wiederherstellen(pfad: string): Promise<number>;
 }
@@ -155,6 +159,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   syncRef.current = thesisSync;
   const thesisRef = useRef<ThesisPlan | null>(null);
   thesisRef.current = thesisplan;
+  /** Undo/redo history of app edits to the thesis plan (not kept across restarts). */
+  const zurueck = useRef<(ThesisPlan | null)[]>([]);
+  const vor = useRef<(ThesisPlan | null)[]>([]);
+  const [verlauf, setVerlauf] = useState({ zurueck: 0, vor: 0 });
+  const verlaufAnzeigen = () => setVerlauf({ zurueck: zurueck.current.length, vor: vor.current.length });
+  const verlaufLeeren = () => {
+    zurueck.current = [];
+    vor.current = [];
+    verlaufAnzeigen();
+  };
   /** Text last seen in the linked file (written or read by the app). */
   const gesehenRef = useRef<string | null>(null);
   /** Serialises file access: a poll never runs in the middle of a write. */
@@ -354,7 +368,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setThesisSync((s) => ({ ...s, zustand: "fehler", fehler: r.fehler }));
           return;
         }
-        if (r.art === "laden") await speichereThesisLokal(r.plan);
+        if (r.art === "laden") {
+          // An outside change (e.g. by Claude) starts a new history: undo must not silently revert it.
+          await speichereThesisLokal(r.plan);
+          verlaufLeeren();
+        }
         setThesisSync((s) => ({
           ...s,
           zustand: s.zustand === "konflikt" ? "konflikt" : "ok",
@@ -380,6 +398,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           gesehenRef.current = jetzt;
           if (r.plan) {
             await speichereThesisLokal(r.plan);
+            verlaufLeeren();
             setThesisSync({ zustand: "konflikt", fehler: [], zuletzt: new Date().toISOString(), letzteAktion: "laden", verworfen: plan });
             return;
           }
@@ -394,7 +413,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     });
 
-  const setThesisplan = useCallback<Store["setThesisplan"]>(async (plan) => {
+  /** Apply a plan: keep it, write it to the linked file (or unlink when deleted). */
+  const uebernimmThesisplan = async (plan: ThesisPlan | null) => {
     await speichereThesisLokal(plan);
     if (!settingsRef.current.thesisDatei) return;
     if (plan) await schreibeThesisDatei(plan);
@@ -404,6 +424,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       gesehenRef.current = null;
       setThesisSync(SYNC_AUS);
     }
+  };
+
+  const setThesisplan = useCallback<Store["setThesisplan"]>(async (plan) => {
+    const alt = thesisRef.current;
+    if (alt === plan || (alt && plan && exportiere(alt) === exportiere(plan))) return;
+    zurueck.current = [...zurueck.current.slice(-99), alt];
+    vor.current = [];
+    verlaufAnzeigen();
+    await uebernimmThesisplan(plan);
+  }, []);
+
+  const thesisRueckgaengig = useCallback(async () => {
+    const ziel = zurueck.current.pop();
+    if (ziel === undefined) return;
+    vor.current.push(thesisRef.current);
+    verlaufAnzeigen();
+    await uebernimmThesisplan(ziel);
+  }, []);
+
+  const thesisWiederholen = useCallback(async () => {
+    const ziel = vor.current.pop();
+    if (ziel === undefined) return;
+    zurueck.current.push(thesisRef.current);
+    verlaufAnzeigen();
+    await uebernimmThesisplan(ziel);
   }, []);
 
   const verknuepfeThesisDatei = useCallback<Store["verknuepfeThesisDatei"]>(async (pfad, modus) => {
@@ -416,6 +461,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await setSettings({ thesisDatei: pfad });
       gesehenRef.current = text;
       await speichereThesisLokal(r.plan);
+      verlaufLeeren();
       setThesisSync({ zustand: "ok", fehler: [], zuletzt: new Date().toISOString(), letzteAktion: "laden", verworfen: null });
     } else {
       const plan = thesisRef.current;
@@ -519,6 +565,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setThesisplanState(tpl);
     // With a linked file, the file stays the source: the next check takes it over again.
     gesehenRef.current = null;
+    verlaufLeeren();
     const nta = { ...DEFAULT_THESIS_ANSICHT, ...parseJson<Partial<ThesisAnsicht>>(ta, {}) };
     thesisAnsichtRef.current = nta;
     setThesisAnsichtState(nta);
@@ -558,6 +605,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     trenneThesisDatei,
     verworfeneVersionSpeichern,
     verworfeneVersionVerwerfen,
+    thesisVerlauf: verlauf,
+    thesisRueckgaengig,
+    thesisWiederholen,
     backupJetzt,
     wiederherstellen,
   };

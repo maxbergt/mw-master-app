@@ -37,6 +37,10 @@ export interface PlanItem {
   end: string;
   kind: ItemKind;
   note: string;
+  /** Predecessors (item ids): this item starts after they end (finish-to-start). Optional in the file. */
+  depends_on?: string[];
+  /** Progress in percent (0–100). Optional in the file. */
+  progress?: number;
 }
 
 export interface Milestone {
@@ -69,9 +73,20 @@ export interface ThesisAnsicht {
   abgabeLinien: boolean;
   /** Item notes as a column next to the bars. */
   notizen: boolean;
+  /** Arrows from predecessors to their successors. */
+  abhaengigkeiten: boolean;
+  /** Progress as the filled part of the bar. */
+  fortschritt: boolean;
 }
 
-export const DEFAULT_THESIS_ANSICHT: ThesisAnsicht = { pruefungen: true, heute: true, abgabeLinien: true, notizen: false };
+export const DEFAULT_THESIS_ANSICHT: ThesisAnsicht = {
+  pruefungen: true,
+  heute: true,
+  abgabeLinien: true,
+  notizen: false,
+  abhaengigkeiten: true,
+  fortschritt: true,
+};
 
 export const ITEM_KIND_LABEL: Record<ItemKind, string> = { work: "Arbeit", compute: "Rechenzeit (Cluster)", buffer: "Puffer" };
 export const BLOCKED_KIND_LABEL: Record<BlockedKind, string> = {
@@ -223,9 +238,29 @@ export function pruefePlan(roh: unknown): ImportErgebnis {
     const end = datum(o.end, `${wo}.end`);
     if (istIsoDatum(start) && istIsoDatum(end) && end < start) fehler.push(`${wo}: end liegt vor start.`);
     if (o.note !== undefined && o.note !== null && typeof o.note !== "string") fehler.push(`${wo}.note: Text erwartet.`);
-    return { id: pflicht(o.id, `${wo}.id`), wp, name: pflicht(o.name, `${wo}.name`), start, end, kind, note: text(o.note) };
+    const item: PlanItem = { id: pflicht(o.id, `${wo}.id`), wp, name: pflicht(o.name, `${wo}.name`), start, end, kind, note: text(o.note) };
+    if (o.depends_on !== undefined && o.depends_on !== null) {
+      if (!Array.isArray(o.depends_on) || o.depends_on.some((d) => typeof d !== "string" || !d.trim())) {
+        fehler.push(`${wo}.depends_on: Liste von Eintrags-IDs erwartet.`);
+      } else if (o.depends_on.length) item.depends_on = [...new Set(o.depends_on.map((d: string) => d.trim()))];
+    }
+    if (o.progress !== undefined && o.progress !== null) {
+      if (typeof o.progress !== "number" || !Number.isFinite(o.progress) || o.progress < 0 || o.progress > 100) {
+        fehler.push(`${wo}.progress: Zahl von 0 bis 100 erwartet: ${JSON.stringify(o.progress)}`);
+      } else if (o.progress > 0) item.progress = Math.round(o.progress);
+    }
+    return item;
   });
   doppelt(items.map((x) => x.id), "Eintrag");
+  const itemIds = new Set(items.map((x) => x.id));
+  for (const it of items) {
+    for (const d of it.depends_on ?? []) {
+      if (d === it.id) fehler.push(`Eintrag „${it.id}“ hängt von sich selbst ab.`);
+      else if (!itemIds.has(d)) fehler.push(`Eintrag „${it.id}“: Vorgänger „${d}“ gibt es nicht.`);
+    }
+  }
+  const zyklus = findeZyklus(items);
+  if (zyklus) fehler.push(`Abhängigkeiten im Kreis: ${zyklus.join(" → ")}`);
 
   const milestones: Milestone[] = liste(roh.milestones, "milestones").map((x, i) => {
     const o = istObj(x) ? x : {};
@@ -271,7 +306,18 @@ export function exportiere(p: ThesisPlan): string {
       version: p.plan.version,
     },
     work_packages: p.work_packages.map(({ id, name, color }) => ({ id, name, color })),
-    items: p.items.map(({ id, wp, name, start, end, kind, note }) => ({ id, wp, name, start, end, kind, note })),
+    // Optional fields only when set, so files without them stay as they were.
+    items: p.items.map(({ id, wp, name, start, end, kind, note, depends_on, progress }) => ({
+      id,
+      wp,
+      name,
+      start,
+      end,
+      kind,
+      note,
+      ...(depends_on?.length ? { depends_on } : {}),
+      ...(progress ? { progress } : {}),
+    })),
     milestones: p.milestones.map(({ id, name, date }) => ({ id, name, date })),
     blocked: p.blocked.map(({ name, start, end, kind }) => ({ name, start, end, kind })),
   };
@@ -404,6 +450,15 @@ export interface Achse {
   label: string;
 }
 
+/** Dependency arrow: polyline points from a predecessor's end to a successor's start. */
+export interface Pfeil {
+  von: string;
+  nach: string;
+  punkte: [number, number][];
+  /** The successor starts before its predecessor ends. */
+  verletzt: boolean;
+}
+
 export interface Linie {
   x: number;
   label: string;
@@ -438,6 +493,7 @@ export interface GanttLayout {
   zeilen: Zeile[];
   balken: Balken[];
   rauten: Raute[];
+  pfeile: Pfeil[];
   baender: Band[];
   linien: Linie[];
 }
@@ -587,6 +643,32 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
   }
   const yZeilenEnde = y;
 
+  // Dependency arrows between bars (both must be on the axis).
+  const pfeile: Pfeil[] = [];
+  if (opt.ansicht.abhaengigkeiten) {
+    const balkenVon = new Map(balken.map((b) => [b.item.id, b]));
+    for (const b of balken) {
+      for (const d of b.item.depends_on ?? []) {
+        const v = balkenVon.get(d);
+        if (!v) continue;
+        const x1 = v.x + v.w;
+        const y1 = v.y + v.h / 2;
+        const x2 = b.x;
+        const y2 = b.y + b.h / 2;
+        const verletzt = b.item.start <= v.item.end;
+        const punkte: [number, number][] =
+          x2 - x1 >= 10
+            ? [[x1, y1], [x1 + 5, y1], [x1 + 5, y2], [x2, y2]]
+            : (() => {
+                // Successor starts right after (or before): go around between the rows.
+                const yZw = y2 > y1 ? b.y - 3 : b.y + b.h + 3;
+                return [[x1, y1], [x1 + 5, y1], [x1 + 5, yZw], [x2 - 6, yZw], [x2 - 6, y2], [x2, y2]];
+              })();
+        pfeile.push({ von: d, nach: b.item.id, punkte, verletzt });
+      }
+    }
+  }
+
   const linien: Linie[] = [];
   const imBereich = (iso: string) => tagNr(iso) >= t0 && tagNr(iso) < t0 + tage;
   if (opt.ansicht.abgabeLinien) {
@@ -619,6 +701,7 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
     zeilen,
     balken,
     rauten,
+    pfeile,
     baender,
     linien,
   };
@@ -698,4 +781,71 @@ export function verschiebe(item: Pick<PlanItem, "start" | "end">, tage: number, 
   }
   const end = plusTage(item.end, tage);
   return { start: item.start, end: end < item.start ? item.start : end };
+}
+
+// ---------------- dependencies ----------------
+
+/** A cycle in the dependencies as a list of ids ("1.1 → 1.2 → 1.1"), or null. */
+export function findeZyklus(items: Pick<PlanItem, "id" | "depends_on">[]): string[] | null {
+  const nach = new Map(items.map((i) => [i.id, i.depends_on ?? []]));
+  const zustand = new Map<string, 1 | 2>(); // 1 = on the stack, 2 = done
+  const pfad: string[] = [];
+  const besuche = (id: string): string[] | null => {
+    if (zustand.get(id) === 2 || !nach.has(id)) return null;
+    if (zustand.get(id) === 1) return [...pfad.slice(pfad.indexOf(id)), id];
+    zustand.set(id, 1);
+    pfad.push(id);
+    for (const d of nach.get(id)!) {
+      const z = besuche(d);
+      if (z) return z;
+    }
+    pfad.pop();
+    zustand.set(id, 2);
+    return null;
+  };
+  for (const i of items) {
+    const z = besuche(i.id);
+    if (z) return z.reverse();
+  }
+  return null;
+}
+
+/**
+ * Push successors so that each starts at the earliest the day after all its
+ * predecessors end, keeping their length. Only pushes later, never pulls
+ * earlier; works through chains. `geaendert` limits it to what follows the
+ * edited items (other existing overlaps are left alone). Returns the plan
+ * and the ids that moved.
+ */
+export function schiebeNachfolger(plan: ThesisPlan, geaendert: string[]): { plan: ThesisPlan; verschoben: string[] } {
+  if (findeZyklus(plan.items)) return { plan, verschoben: [] };
+  const items = new Map(plan.items.map((i) => [i.id, { ...i }]));
+  const nachfolger = new Map<string, string[]>();
+  for (const i of plan.items) for (const d of i.depends_on ?? []) nachfolger.set(d, [...(nachfolger.get(d) ?? []), i.id]);
+  const verschoben = new Set<string>();
+  const offen = [...geaendert];
+  while (offen.length) {
+    const id = offen.shift()!;
+    for (const n of nachfolger.get(id) ?? []) {
+      const it = items.get(n)!;
+      const frueh = (it.depends_on ?? []).reduce((m, d) => {
+        const v = items.get(d);
+        return v && plusTage(v.end, 1) > m ? plusTage(v.end, 1) : m;
+      }, it.start);
+      if (frueh > it.start) {
+        const tage = tagNr(frueh) - tagNr(it.start);
+        it.start = frueh;
+        it.end = plusTage(it.end, tage);
+        verschoben.add(n);
+        offen.push(n);
+      }
+    }
+  }
+  if (!verschoben.size) return { plan, verschoben: [] };
+  return { plan: { ...plan, items: plan.items.map((i) => items.get(i.id)!) }, verschoben: [...verschoben] };
+}
+
+/** Parse "2.1, 2.3 3.1" into ids. */
+export function idListe(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
 }

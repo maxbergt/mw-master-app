@@ -9,6 +9,7 @@ import {
   datumDe,
   exportiere,
   ganttLayout,
+  idListe,
   importiere,
   ITEM_KIND_LABEL,
   ITEM_KINDS,
@@ -17,6 +18,7 @@ import {
   neuerPlan,
   pruefePlan,
   pruefungsTage,
+  schiebeNachfolger,
   vergleicheIds,
   WP_FARBEN,
   zeilenFolge,
@@ -47,7 +49,20 @@ type Bearbeiten =
 type Meldung = { art: "ok" | "bad"; text: string; liste?: string[] };
 
 export function Thesisplan() {
-  const { thesisplan: plan, setThesisplan, thesisAnsicht, setThesisAnsicht, belegungen, pruefungen, modulMap, settings, verknuepfeThesisDatei } = useStore();
+  const {
+    thesisplan: plan,
+    setThesisplan,
+    thesisAnsicht,
+    setThesisAnsicht,
+    belegungen,
+    pruefungen,
+    modulMap,
+    settings,
+    verknuepfeThesisDatei,
+    thesisVerlauf,
+    thesisRueckgaengig,
+    thesisWiederholen,
+  } = useStore();
   const [edit, setEdit] = useState<Bearbeiten | null>(null);
   const [meldung, setMeldung] = useState<Meldung | null>(null);
   const [optionenOffen, setOptionenOffen] = useState(false);
@@ -132,13 +147,56 @@ export function Thesisplan() {
     if (fehler.length) setMeldung({ art: "bad", text: "Die Änderung wurde nicht gespeichert:", liste: fehler });
   }
 
-  /** Check and save a changed plan; returns the problems (empty = saved). */
-  async function speichere(neu: ThesisPlan): Promise<string[]> {
+  /**
+   * Check and save a changed plan; returns the problems (empty = saved).
+   * `geaendert`: edited items whose successors are pushed along (dependencies).
+   */
+  async function speichere(neu: ThesisPlan, geaendert: string[] = []): Promise<string[]> {
     const r = pruefePlan(neu);
     if (!r.plan) return r.fehler;
-    await setThesisplan(r.plan);
+    const s = schiebeNachfolger(r.plan, geaendert);
+    await setThesisplan(s.plan);
+    if (s.verschoben.length) {
+      setMeldung({ art: "ok", text: `Mitverschoben (Abhängigkeiten): ${s.verschoben.sort(vergleicheIds).join(", ")}. Strg+Z macht es rückgängig.` });
+    }
     return [];
   }
+
+  /** An item changed (form or drag): rename its id in the dependencies of others, push successors. */
+  function speichereItem(alt: PlanItem | null, neu: PlanItem): Promise<string[]> {
+    const items = alt ? plan!.items.map((x) => (x.id === alt.id ? neu : x)) : [...plan!.items, neu];
+    const umbenannt =
+      alt && alt.id !== neu.id ? items.map((x) => (x.depends_on?.includes(alt.id) ? { ...x, depends_on: x.depends_on.map((d) => (d === alt.id ? neu.id : d)) } : x)) : items;
+    return speichere({ ...plan!, items: umbenannt }, [neu.id]);
+  }
+
+  /** Delete an item and drop it from the dependencies of others. */
+  function loescheItem(id: string): Promise<string[]> {
+    const items = plan!.items
+      .filter((x) => x.id !== id)
+      .map((x) => (x.depends_on?.includes(id) ? { ...x, depends_on: x.depends_on.filter((d) => d !== id) } : x));
+    return speichere({ ...plan!, items });
+  }
+
+  // Strg+Z / Strg+Y (or Strg+Umschalt+Z), not while typing in a field or with a form open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest("input, textarea, select, [contenteditable=true]") || t.closest(".modal"))) return;
+      if (document.querySelector(".modal")) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        void thesisRueckgaengig();
+      } else if (k === "y" || (k === "z" && e.shiftKey)) {
+        e.preventDefault();
+        void thesisWiederholen();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [thesisRueckgaengig, thesisWiederholen]);
 
   const kopfzeile = (
     <div className="page-head">
@@ -150,6 +208,12 @@ export function Thesisplan() {
         </p>
       </div>
       <div className="row">
+        <button className="ghost icon" disabled={!thesisVerlauf.zurueck} onClick={() => void thesisRueckgaengig()} title="Rückgängig (Strg+Z)" aria-label="Rückgängig">
+          ↶
+        </button>
+        <button className="ghost icon" disabled={!thesisVerlauf.vor} onClick={() => void thesisWiederholen()} title="Wiederholen (Strg+Y)" aria-label="Wiederholen">
+          ↷
+        </button>
         <button onClick={() => void importieren()}>JSON importieren …</button>
         {plan ? (
           <>
@@ -263,6 +327,14 @@ export function Thesisplan() {
               <input type="checkbox" checked={thesisAnsicht.notizen} onChange={(e) => set({ notizen: e.target.checked })} />
               Notizen neben den Balken
             </label>
+            <label className="check">
+              <input type="checkbox" checked={thesisAnsicht.abhaengigkeiten} onChange={(e) => set({ abhaengigkeiten: e.target.checked })} />
+              Abhängigkeiten als Pfeile
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={thesisAnsicht.fortschritt} onChange={(e) => set({ fortschritt: e.target.checked })} />
+              Fortschritt in den Balken
+            </label>
           </div>
           <p className="small faint">
             Übernommen werden nur sichere Prüfungstermine (eigener Termin oder echter Termin aus TUMonline) von Modulen mit Status Idee, geplant oder angemeldet, keine Schätzungen aus dem Vorjahr.
@@ -281,7 +353,8 @@ export function Thesisplan() {
             layout={layout}
             onItem={(it) => setEdit({ art: "item", index: itemIndex(it), wert: { ...it } })}
             onMilestone={(m) => setEdit({ art: "ms", index: msIndex(m), wert: { ...m } })}
-            onItemDates={(it, start, end) => void dragSpeichern(speichere({ ...plan, items: plan.items.map((x) => (x.id === it.id ? { ...x, start, end } : x)) }))}
+            fortschritt={thesisAnsicht.fortschritt}
+            onItemDates={(it, start, end) => void dragSpeichern(speichereItem(it, { ...it, start, end }))}
             onMilestoneDate={(m, date) => void dragSpeichern(speichere({ ...plan, milestones: plan.milestones.map((x) => (x.id === m.id ? { ...x, date } : x)) }))}
           />
         </div>
@@ -358,7 +431,7 @@ export function Thesisplan() {
             : undefined
         }
         leer={plan.work_packages.length ? "Noch keine Einträge." : "Leg zuerst ein Arbeitspaket an."}
-        kopf={["ID", "Arbeitspaket", "Name", "Start", "Ende", "Art", "Notiz"]}
+        kopf={["ID", "Arbeitspaket", "Name", "Start", "Ende", "Art", "Nach", "Fortschritt", "Notiz"]}
         zeilen={[...itemsSortiert, ...ohneWp].map((it) => ({
           key: it.id,
           zellen: [
@@ -371,11 +444,13 @@ export function Thesisplan() {
             <span className="mono small nowrap">{datumDe(it.start)}</span>,
             <span className="mono small nowrap">{datumDe(it.end)}</span>,
             ITEM_KIND_LABEL[it.kind],
+            <span className="mono small">{it.depends_on?.join(", ") ?? ""}</span>,
+            <span className="mono small">{it.progress ? `${it.progress} %` : ""}</span>,
             <span className="small muted">{it.note}</span>,
           ],
           bearbeiten: () => setEdit({ art: "item", index: itemIndex(it), wert: { ...it } }),
           loeschen: async () => {
-            if (await bestaetigen(`Eintrag „${it.id} ${it.name}“ löschen?`)) await speichere({ ...plan, items: plan.items.filter((x) => x.id !== it.id) });
+            if (await bestaetigen(`Eintrag „${it.id} ${it.name}“ löschen?`)) await loescheItem(it.id);
           },
         }))}
       />
@@ -460,11 +535,12 @@ export function Thesisplan() {
           neu={edit.index == null}
           wps={plan.work_packages}
           onClose={() => setEdit(null)}
-          onSave={(it) => speichere({ ...plan, items: edit.index == null ? [...plan.items, it] : plan.items.map((x, j) => (j === edit.index ? it : x)) })}
+          andere={plan.items.filter((_, j) => j !== edit.index)}
+          onSave={(it) => speichereItem(edit.index == null ? null : plan.items[edit.index], it)}
           onDelete={
             edit.index == null
               ? undefined
-              : () => speichere({ ...plan, items: plan.items.filter((_, j) => j !== edit.index) })
+              : () => loescheItem(plan.items[edit.index!].id)
           }
         />
       ) : null}
@@ -790,6 +866,7 @@ function ItemDialog({
   wert,
   neu,
   wps,
+  andere,
   onClose,
   onSave,
   onDelete,
@@ -797,18 +874,36 @@ function ItemDialog({
   wert: PlanItem;
   neu: boolean;
   wps: WorkPackage[];
+  /** The other items (possible predecessors). */
+  andere: PlanItem[];
   onClose: () => void;
   onSave: (it: PlanItem) => Promise<string[]>;
   onDelete?: () => Promise<string[]>;
 }) {
   const [it, setIt] = useState(wert);
+  const [vorgaenger, setVorgaenger] = useState((wert.depends_on ?? []).join(", "));
+  const [prozent, setProzent] = useState(wert.progress ? String(wert.progress) : "");
   const set = (p: Partial<PlanItem>) => setIt({ ...it, ...p });
+  const vorschlaege = [...andere].sort((a, b) => vergleicheIds(a.id, b.id));
   return (
     <FormDialog
       titel={neu ? "Neuer Eintrag" : `Eintrag ${wert.id}`}
       onClose={onClose}
       onDelete={onDelete}
-      onSave={() => onSave({ ...it, id: it.id.trim(), name: it.name.trim(), note: it.note.trim() })}
+      onSave={() => {
+        const { depends_on: _d, progress: _p, ...rest } = it;
+        const dep = idListe(vorgaenger);
+        const pr = prozent.trim() === "" ? 0 : Number(prozent.replace(",", "."));
+        if (!Number.isFinite(pr) || pr < 0 || pr > 100) return ["Fortschritt: Zahl von 0 bis 100 erwartet."];
+        return onSave({
+          ...rest,
+          id: it.id.trim(),
+          name: it.name.trim(),
+          note: it.note.trim(),
+          ...(dep.length ? { depends_on: dep } : {}),
+          ...(pr > 0 ? { progress: Math.round(pr) } : {}),
+        });
+      }}
     >
       <Feld label="ID">
         <input value={it.id} onChange={(e) => set({ id: e.target.value })} placeholder="3.1" />
@@ -843,9 +938,25 @@ function ItemDialog({
           ))}
         </span>
       </Feld>
+      <Feld label="Startet nach (IDs der Vorgänger, optional)">
+        <input value={vorgaenger} onChange={(e) => setVorgaenger(e.target.value)} placeholder="z. B. 2.1, 2.3" list="thesis-item-ids" />
+        <datalist id="thesis-item-ids">
+          {vorschlaege.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </datalist>
+      </Feld>
+      <Feld label="Fortschritt in % (optional)">
+        <input type="number" min={0} max={100} step={5} value={prozent} onChange={(e) => setProzent(e.target.value)} placeholder="0" />
+      </Feld>
       <Feld label="Notiz (optional)" voll>
         <input value={it.note} onChange={(e) => set({ note: e.target.value })} />
       </Feld>
+      <p className="small faint" style={{ gridColumn: "1 / -1" }}>
+        Verschiebt sich ein Vorgänger nach hinten, rutscht dieser Eintrag automatisch mit (er beginnt frühestens am Tag nach dem Ende aller Vorgänger).
+      </p>
     </FormDialog>
   );
 }
