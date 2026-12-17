@@ -295,7 +295,7 @@ Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal;
   - Heute-Linie, Linien für Abgabeziel und Deadline, Legende.
   - Alle Beschriftungen im Diagramm sind englisch, die Formulare deutsch. Das Diagramm ist immer hell (wie im Export).
 - **Darstellung** (Zahnrad, kv-Schlüssel `thesisansicht`): Prüfungstage übernehmen, Heute-Linie, Abgabe-Linien, Notizen neben den Balken. Gilt für Ansicht und Export.
-- **Bearbeiten:** Hinzufügen, Bearbeiten und Löschen von Arbeitspaketen, Einträgen, Meilensteinen und Sperrzeiten über einfache Formulare; Klick auf einen Balken oder Meilenstein öffnet ihn. Jede Änderung wird geprüft wie ein Import (unten); eine geänderte Arbeitspaket-ID nimmt ihre Einträge mit, ein gelöschtes Arbeitspaket löscht seine Einträge (nach Rückfrage).
+- **Bearbeiten:** Hinzufügen, Bearbeiten und Löschen von Arbeitspaketen, Einträgen, Meilensteinen und Sperrzeiten über einfache Formulare; Klick auf einen Balken oder Meilenstein öffnet ihn. **Drag & Drop:** Balken mit der Maus tageweise verschieben, an den Enden Start oder Ende ziehen (ein Ende kommt nie am anderen vorbei), Meilensteine verschieben; während des Ziehens steht der neue Zeitraum neben dem Balken. Ein Klick ohne Bewegung öffnet das Formular. Jede Änderung wird geprüft wie ein Import (unten); eine geänderte Arbeitspaket-ID nimmt ihre Einträge mit, ein gelöschtes Arbeitspaket löscht seine Einträge (nach Rückfrage).
 - **Import/Export JSON:** der ganze Plan als eine Datei; Datumsangaben ISO, Enddaten einschließlich:
   ```json
   {
@@ -317,7 +317,7 @@ Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal;
   - Eine fehlerhafte Datei wird nicht übernommen; angezeigt wird der letzte gültige Stand mit den Fehlern, bis die Datei wieder gültig ist. Eine fehlende Datei legt die nächste Änderung in der App neu an.
   - Der Pfad gilt pro Rechner (Einstellung `thesisDatei`, bleibt beim Wiederherstellen eines Backups erhalten). Den Plan löschen löst die Verknüpfung, die Datei bleibt. In den geteilten Ordner wird nie geschrieben.
 - **Export PNG und PDF:** das Diagramm wie angezeigt. PNG in doppelter Auflösung; PDF als Vektorgrafik (jsPDF + svg2pdf.js) auf einer A4-Seite quer, auf die Seite skaliert. Gespeichert wird über den Dateidialog, nie in den geteilten Ordner.
-- **Nicht in dieser Version:** Abhängigkeiten, Drag & Drop, Fortschritt / Soll-Ist, mehrere Versionen nebeneinander, Aufwands- oder Stundenrechnung, Abgleich mit Kalender oder Todoist.
+- **Nicht in dieser Version:** Abhängigkeiten, Fortschritt / Soll-Ist, mehrere Versionen nebeneinander, Aufwands- oder Stundenrechnung, Abgleich mit Kalender oder Todoist.
 
 ---
 

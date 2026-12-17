@@ -2,9 +2,9 @@
 // geometry comes from logic/thesisplan.ts; this file only draws it. The
 // chart is always light ("paper") with a fixed font so that the PNG and PDF
 // exports look the same as the view. All labels are English.
-import { forwardRef, type ReactElement } from "react";
+import { forwardRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import type { BlockedKind, GanttLayout, Milestone, PlanItem, ThesisPlan } from "../logic/thesisplan";
-import { datumEn, kuerze } from "../logic/thesisplan";
+import { datumEn, kuerze, plusTage, tageAusPixeln, verschiebe, type ZiehModus } from "../logic/thesisplan";
 
 export const GANTT_FONT = "Helvetica, Arial, sans-serif";
 
@@ -51,9 +51,49 @@ interface Props {
   layout: GanttLayout;
   onItem?: (item: PlanItem) => void;
   onMilestone?: (ms: Milestone) => void;
+  /** Drag & drop: new dates of an item (moved or one edge dragged). Without it the chart is static. */
+  onItemDates?: (item: PlanItem, start: string, end: string) => void;
+  onMilestoneDate?: (ms: Milestone, date: string) => void;
 }
 
-export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({ plan, layout: l, onItem, onMilestone }, ref) {
+/** A drag in progress: what is dragged, how, from where and by how many days so far. */
+interface Zug {
+  id: string;
+  art: "item" | "ms";
+  modus: ZiehModus;
+  startX: number;
+  tage: number;
+}
+
+/** Width of the grab zones at both ends of a bar (px). */
+const RAND_GRIFF = 6;
+
+export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({ plan, layout: l, onItem, onMilestone, onItemDates, onMilestoneDate }, ref) {
+  const [zug, setZug] = useState<Zug | null>(null);
+  // Pointer handling: a press without a move of at least one day is a click (opens the form).
+  const greifen = (e: ReactPointerEvent<SVGElement>, art: Zug["art"], id: string, modus: ZiehModus) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setZug({ id, art, modus, startX: e.clientX, tage: 0 });
+  };
+  const ziehen = (e: ReactPointerEvent<SVGElement>) => {
+    if (!zug) return;
+    const svg = (e.currentTarget as SVGElement).ownerSVGElement;
+    // Screen px per SVG unit (1 on screen, but stay correct if the SVG is ever scaled).
+    const skala = svg ? svg.getBoundingClientRect().width / l.breite || 1 : 1;
+    const tage = tageAusPixeln((e.clientX - zug.startX) / skala, l.tagBreite);
+    if (tage !== zug.tage) setZug({ ...zug, tage });
+  };
+  const loslassen = (e: ReactPointerEvent<SVGElement>, klickF?: () => void, fertig?: (tage: number) => void) => {
+    if (!zug) return;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    const tage = zug.tage;
+    setZug(null);
+    if (tage === 0) klickF?.();
+    else fertig?.(tage);
+  };
+
   const farben = [...new Set(plan.work_packages.map((w) => w.color))];
   const zeitEnde = l.x0 + l.zeitBreite;
   const kopf = plan.plan;
@@ -203,39 +243,98 @@ export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({
         );
       })}
 
-      {/* bars */}
+      {/* bars (draggable: middle moves, the ends change start or end) */}
       {l.balken.map((b) => {
         const it = b.item;
+        const aktiv = zug?.art === "item" && zug.id === it.id ? zug : null;
+        const neu = aktiv ? verschiebe(it, aktiv.tage, aktiv.modus) : null;
+        let { x, w } = b;
+        if (aktiv && neu) {
+          const t = l.tagBreite;
+          const dStart = (Date.parse(neu.start) - Date.parse(it.start)) / 86_400_000;
+          const dEnde = (Date.parse(neu.end) - Date.parse(it.end)) / 86_400_000;
+          x += dStart * t;
+          w += (dEnde - dStart) * t;
+        }
         const titel = `${it.id} ${it.name} · ${zeitraum(it.start, it.end)} · ${it.kind}${it.note ? ` · ${it.note}` : ""}`;
         const fill = b.kind === "work" ? b.farbe : b.kind === "compute" ? `url(#${musterId(b.farbe)})` : "url(#hatch-buffer)";
         const stroke = b.kind === "work" ? undefined : b.kind === "compute" ? b.farbe : BUFFER;
+        const ziehbar = !!onItemDates;
+        const griff = (modus: ZiehModus) =>
+          ziehbar
+            ? {
+                onPointerDown: (e: ReactPointerEvent<SVGElement>) => greifen(e, "item", it.id, modus),
+                onPointerMove: ziehen,
+                onPointerUp: (e: ReactPointerEvent<SVGElement>) =>
+                  loslassen(
+                    e,
+                    onItem && (() => onItem(it)),
+                    (tage) => {
+                      const n = verschiebe(it, tage, modus);
+                      onItemDates!(it, n.start, n.end);
+                    },
+                  ),
+                onPointerCancel: () => setZug(null),
+              }
+            : {};
+        const mitRaendern = ziehbar && w >= 3 * RAND_GRIFF;
         return (
-          <rect
-            key={`b-${it.id}`}
-            x={b.x}
-            y={b.y}
-            width={b.w}
-            height={b.h}
-            rx={2}
-            fill={fill}
-            stroke={stroke}
-            strokeWidth={b.kind === "compute" ? 1.4 : stroke ? 1 : undefined}
-            {...klick(onItem && (() => onItem(it)))}
-          >
-            <title>{titel}</title>
-          </rect>
+          <g key={`b-${it.id}`}>
+            <rect
+              x={x}
+              y={b.y}
+              width={w}
+              height={b.h}
+              rx={2}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={b.kind === "compute" ? 1.4 : stroke ? 1 : undefined}
+              opacity={aktiv ? 0.75 : undefined}
+              style={ziehbar ? { cursor: aktiv ? "grabbing" : "grab", touchAction: "none" } : onItem ? { cursor: "pointer" } : undefined}
+              {...(ziehbar ? griff("verschieben") : klick(onItem && (() => onItem(it))))}
+            >
+              {aktiv ? null : <title>{titel}</title>}
+            </rect>
+            {mitRaendern ? (
+              <>
+                <rect x={x - 2} y={b.y - 2} width={RAND_GRIFF} height={b.h + 4} fill="transparent" style={{ cursor: "ew-resize", touchAction: "none" }} {...griff("start")} />
+                <rect x={x + w - RAND_GRIFF + 2} y={b.y - 2} width={RAND_GRIFF} height={b.h + 4} fill="transparent" style={{ cursor: "ew-resize", touchAction: "none" }} {...griff("ende")} />
+              </>
+            ) : null}
+            {aktiv && neu ? (
+              <text x={x + w + 6} y={b.y + b.h - 1} fontSize={10.5} fontWeight="bold" fill={INK} stroke="#FFFFFF" strokeWidth={3} paintOrder="stroke">
+                {zeitraum(neu.start, neu.end)}
+              </text>
+            ) : null}
+          </g>
         );
       })}
 
-      {/* milestones */}
-      {l.rauten.map((r) => (
-        <g key={`ms-${r.ms.id}`} {...klick(onMilestone && (() => onMilestone(r.ms)))}>
-          <polygon points={`${r.x},${r.y - 7} ${r.x + 7},${r.y} ${r.x},${r.y + 7} ${r.x - 7},${r.y}`} fill={INK} />
-          <text x={r.x + 11} y={r.y + 4} fontSize={10.5} fill={INK}>
-            {`${r.ms.name} (${datumEn(r.ms.date, false)})`}
-          </text>
-        </g>
-      ))}
+      {/* milestones (draggable) */}
+      {l.rauten.map((r) => {
+        const aktiv = zug?.art === "ms" && zug.id === r.ms.id ? zug : null;
+        const datum = aktiv ? plusTage(r.ms.date, aktiv.tage) : r.ms.date;
+        const rx = r.x + (aktiv ? aktiv.tage * l.tagBreite : 0);
+        const ziehbar = !!onMilestoneDate;
+        const handler = ziehbar
+          ? {
+              onPointerDown: (e: ReactPointerEvent<SVGElement>) => greifen(e, "ms", r.ms.id, "verschieben"),
+              onPointerMove: ziehen,
+              onPointerUp: (e: ReactPointerEvent<SVGElement>) =>
+                loslassen(e, onMilestone && (() => onMilestone(r.ms)), (tage) => onMilestoneDate!(r.ms, plusTage(r.ms.date, tage))),
+              onPointerCancel: () => setZug(null),
+              style: { cursor: aktiv ? "grabbing" : "grab", touchAction: "none" as const },
+            }
+          : klick(onMilestone && (() => onMilestone(r.ms)));
+        return (
+          <g key={`ms-${r.ms.id}`} {...handler}>
+            <polygon points={`${rx},${r.y - 7} ${rx + 7},${r.y} ${rx},${r.y + 7} ${rx - 7},${r.y}`} fill={INK} opacity={aktiv ? 0.75 : undefined} />
+            <text x={rx + 11} y={r.y + 4} fontSize={10.5} fill={INK} fontWeight={aktiv ? "bold" : undefined}>
+              {`${r.ms.name} (${datumEn(datum, false)})`}
+            </text>
+          </g>
+        );
+      })}
 
       {/* today, target submission, hard deadline */}
       {l.linien.map((x) => {

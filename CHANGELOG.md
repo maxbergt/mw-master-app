@@ -10,6 +10,7 @@ Versionen nach [semver](https://semver.org/lang/de/). Die Versionsnummer vergibt
 - Wochenraster mit Monaten und ISO-Kalenderwochen, tagesgenaue Balken, Sperrzeiten als Bänder, Heute-Linie, Abgabeziel und Deadline, Legende. Beschriftung im Diagramm englisch.
 - Prüfungstage aus „Prüfungen“ erscheinen automatisch (nur sichere Termine, abschaltbar über das Zahnrad).
 - Bearbeiten über Formulare, Import/Export des ganzen Plans als JSON, Export als PNG und als Vektor-PDF (A4 quer).
+- **Drag & Drop:** Balken und Meilensteine mit der Maus verschieben, Start und Ende an den Balkenenden ziehen.
 - **Plandatei:** Der Plan lässt sich mit einer JSON-Datei verknüpfen. Änderungen an der Datei (z. B. durch Claude) übernimmt die App nach wenigen Sekunden, Änderungen in der App landen sofort in der Datei. Bei gleichzeitigen Änderungen hat die Datei Vorrang, die eigene Version lässt sich trotzdem speichern.
 
 ## 0.3.0

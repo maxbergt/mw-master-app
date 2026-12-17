@@ -675,3 +675,27 @@ export function gleicheDateiAb(text: string | null, gesehen: string | null, aktu
 export function darfSchreiben(textJetzt: string | null, gesehen: string | null): boolean {
   return textJetzt == null || textJetzt === gesehen;
 }
+
+// ---------------- drag & drop ----------------
+
+export type ZiehModus = "verschieben" | "start" | "ende";
+
+/** Whole days a drag of `dxPx` pixels means. */
+export function tageAusPixeln(dxPx: number, tagBreite: number): number {
+  const d = Math.round(dxPx / tagBreite);
+  return d === 0 ? 0 : d; // no "-0"
+}
+
+/**
+ * New dates of an item dragged by `tage` days: move both dates, or move one
+ * edge. An edge never passes the other one (at least one day remains).
+ */
+export function verschiebe(item: Pick<PlanItem, "start" | "end">, tage: number, modus: ZiehModus): { start: string; end: string } {
+  if (modus === "verschieben") return { start: plusTage(item.start, tage), end: plusTage(item.end, tage) };
+  if (modus === "start") {
+    const start = plusTage(item.start, tage);
+    return { start: start > item.end ? item.end : start, end: item.end };
+  }
+  const end = plusTage(item.end, tage);
+  return { start: item.start, end: end < item.start ? item.start : end };
+}

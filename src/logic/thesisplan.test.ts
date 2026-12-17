@@ -18,6 +18,8 @@ import {
   naechsteItemId,
   pruefePlan,
   pruefungsTage,
+  tageAusPixeln,
+  verschiebe,
   TAG_BREITE,
   vergleicheIds,
   wochentag,
@@ -319,4 +321,18 @@ test("days widen to fill the available width, but never get narrower than the mi
   const b = breit.balken.find((x) => x.item.id === "1.2")!;
   assert.ok(Math.abs(b.w - 7 * breit.tagBreite) < 1e-9, "bars stay day-accurate");
   assert.equal(ganttLayout(beispiel(), { ...opt, zielBreite: 300 }).tagBreite, TAG_BREITE);
+});
+
+test("drag & drop: whole days, edges never cross", () => {
+  assert.equal(tageAusPixeln(12, 5), 2);
+  assert.equal(tageAusPixeln(2, 5), 0);
+  assert.ok(Object.is(tageAusPixeln(-2, 5), 0), "no -0");
+  assert.equal(tageAusPixeln(-13, 5), -3);
+  const it = { start: "2027-01-10", end: "2027-01-14" };
+  assert.deepEqual(verschiebe(it, 3, "verschieben"), { start: "2027-01-13", end: "2027-01-17" });
+  assert.deepEqual(verschiebe(it, -12, "verschieben"), { start: "2026-12-29", end: "2027-01-02" }, "across the turn of the year");
+  assert.deepEqual(verschiebe(it, 2, "start"), { start: "2027-01-12", end: "2027-01-14" });
+  assert.deepEqual(verschiebe(it, 9, "start"), { start: "2027-01-14", end: "2027-01-14" }, "start stops at the end");
+  assert.deepEqual(verschiebe(it, -9, "ende"), { start: "2027-01-10", end: "2027-01-10" }, "end stops at the start");
+  assert.deepEqual(verschiebe(it, 5, "ende"), { start: "2027-01-10", end: "2027-01-19" });
 });

@@ -126,6 +126,12 @@ export function Thesisplan() {
     }
   }
 
+  /** Save a drag & drop change; problems (e.g. a date outside the allowed range) are shown above the chart. */
+  async function dragSpeichern(r: Promise<string[]>) {
+    const fehler = await r;
+    if (fehler.length) setMeldung({ art: "bad", text: "Die Änderung wurde nicht gespeichert:", liste: fehler });
+  }
+
   /** Check and save a changed plan; returns the problems (empty = saved). */
   async function speichere(neu: ThesisPlan): Promise<string[]> {
     const r = pruefePlan(neu);
@@ -140,7 +146,7 @@ export function Thesisplan() {
         <div className="eyebrow">Semesterthesis</div>
         <h1>Thesisplan</h1>
         <p className="lead">
-          Arbeitspakete, Einträge, Meilensteine und Sperrzeiten als Gantt-Diagramm. Das Diagramm ist auf Englisch beschriftet, damit du es direkt deinem Betreuer zeigen kannst.
+          Arbeitspakete, Einträge, Meilensteine und Sperrzeiten als Gantt-Diagramm. Balken und Meilensteine lassen sich mit der Maus verschieben, die Enden eines Balkens ziehen Start oder Ende; ein Klick öffnet das Formular. Das Diagramm ist auf Englisch beschriftet, damit du es direkt deinem Betreuer zeigen kannst.
         </p>
       </div>
       <div className="row">
@@ -275,6 +281,8 @@ export function Thesisplan() {
             layout={layout}
             onItem={(it) => setEdit({ art: "item", index: itemIndex(it), wert: { ...it } })}
             onMilestone={(m) => setEdit({ art: "ms", index: msIndex(m), wert: { ...m } })}
+            onItemDates={(it, start, end) => void dragSpeichern(speichere({ ...plan, items: plan.items.map((x) => (x.id === it.id ? { ...x, start, end } : x)) }))}
+            onMilestoneDate={(m, date) => void dragSpeichern(speichere({ ...plan, milestones: plan.milestones.map((x) => (x.id === m.id ? { ...x, date } : x)) }))}
           />
         </div>
       </section>
