@@ -309,3 +309,14 @@ test("file sync: the app only overwrites a file it has seen in its current state
   assert.ok(darfSchreiben("a", "a"));
   assert.ok(!darfSchreiben("b", "a"), "changed outside the app since last seen");
 });
+
+test("days widen to fill the available width, but never get narrower than the minimum", () => {
+  const schmal = ganttLayout(beispiel(), opt);
+  assert.equal(schmal.tagBreite, TAG_BREITE);
+  const breit = ganttLayout(beispiel(), { ...opt, zielBreite: 2000 });
+  assert.ok(breit.tagBreite > TAG_BREITE);
+  assert.ok(breit.breite <= 2000 && breit.breite > 1990, `fills the width: ${breit.breite}`);
+  const b = breit.balken.find((x) => x.item.id === "1.2")!;
+  assert.ok(Math.abs(b.w - 7 * breit.tagBreite) < 1e-9, "bars stay day-accurate");
+  assert.equal(ganttLayout(beispiel(), { ...opt, zielBreite: 300 }).tagBreite, TAG_BREITE);
+});

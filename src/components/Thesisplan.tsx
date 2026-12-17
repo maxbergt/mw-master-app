@@ -1,7 +1,7 @@
 // "Thesisplan": Gantt chart of the (semester) thesis with simple forms,
 // JSON import/export and PNG/PDF export (docs/ANFORDERUNGEN.md 4.9).
 // The UI is German, the chart itself English.
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BLOCKED_KIND_LABEL,
   BLOCKED_KINDS,
@@ -53,14 +53,23 @@ export function Thesisplan() {
   const [optionenOffen, setOptionenOffen] = useState(false);
   const [busy, setBusy] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
+  // The chart fills the available width (time is on the x axis, so width helps).
+  const [platz, setPlatz] = useState<number | undefined>(undefined);
+  const [platzEl, setPlatzEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!platzEl) return;
+    const ro = new ResizeObserver(([e]) => setPlatz(Math.floor(e.contentRect.width) - 1));
+    ro.observe(platzEl);
+    return () => ro.disconnect();
+  }, [platzEl]);
 
   const examTage = useMemo(
     () => (plan ? pruefungsTage(belegungen, pruefungen, modulMap, plan.plan.start, plan.plan.hard_deadline) : []),
     [plan, belegungen, pruefungen, modulMap],
   );
   const layout = useMemo(
-    () => (plan ? ganttLayout(plan, { heute: heute(), ansicht: thesisAnsicht, pruefungen: examTage }) : null),
-    [plan, thesisAnsicht, examTage],
+    () => (plan ? ganttLayout(plan, { heute: heute(), ansicht: thesisAnsicht, pruefungen: examTage, zielBreite: platz }) : null),
+    [plan, thesisAnsicht, examTage, platz],
   );
 
   async function importieren() {
@@ -219,7 +228,7 @@ export function Thesisplan() {
   }
 
   return (
-    <div className="page" style={{ maxWidth: Math.max(1180, layout.breite + 90), gridTemplateColumns: "minmax(0, 1fr)" }}>
+    <div className="page" style={{ maxWidth: "none", gridTemplateColumns: "minmax(0, 1fr)" }}>
       {kopfzeile}
       {hinweis}
 
@@ -259,7 +268,7 @@ export function Thesisplan() {
       <SyncHinweis />
 
       <section className="card gantt-papier">
-        <div className="table-wrap">
+        <div className="table-wrap" ref={setPlatzEl}>
           <GanttChart
             ref={svgRef}
             plan={plan}

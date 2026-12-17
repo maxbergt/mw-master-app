@@ -344,6 +344,7 @@ export function pruefungsTage(
 
 // ---------------- chart geometry ----------------
 
+/** Minimum width of one day in px; the view widens days to fill the available width. */
 export const TAG_BREITE = 5;
 export const ZEILE = 22;
 const KOPF_TITEL = 58;
@@ -412,6 +413,8 @@ export interface Linie {
 export interface GanttLayout {
   breite: number;
   hoehe: number;
+  /** Width of one day in px. */
+  tagBreite: number;
   /** Width of the label column. */
   labelBreite: number;
   /** Width of the notes column (0 = none), right of the timeline. */
@@ -440,6 +443,8 @@ export interface GanttLayout {
 }
 
 export interface LayoutOptionen {
+  /** Width the chart should fill (px); days get wider (never narrower than TAG_BREITE). */
+  zielBreite?: number;
   heute: string;
   ansicht: ThesisAnsicht;
   pruefungen: PruefungsBand[];
@@ -497,17 +502,21 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
   const achsenEnde = plusTage(montag(plan.plan.hard_deadline), 6);
   const t0 = tagNr(achsenStart);
   const tage = tagNr(achsenEnde) - t0 + 1;
-  const zeitBreite = tage * TAG_BREITE;
 
   const folge = zeilenFolge(plan);
   const laengstes = Math.max(20, ...folge.map((z) => zeilenLabel(z).length));
-  const labelBreite = Math.round(Math.min(340, Math.max(200, laengstes * ZEICHEN + 24)));
+  const labelBreite = Math.round(Math.min(420, Math.max(200, laengstes * ZEICHEN + 24)));
   const notizen = opt.ansicht.notizen ? plan.items.map((i) => i.note).filter(Boolean) : [];
   const notizBreite = notizen.length ? Math.round(Math.min(260, Math.max(120, Math.max(...notizen.map((n) => n.length)) * ZEICHEN * 0.9 + 20))) : 0;
   const x0 = labelBreite;
   // Right margin: room for the "Hard deadline" label and milestone labels near the end.
-  const breite = x0 + zeitBreite + notizBreite + 56;
-  const xVon = (iso: string) => x0 + (tagNr(iso) - t0) * TAG_BREITE;
+  const RAND_RECHTS = 56;
+  const frei = (opt.zielBreite ?? 0) - x0 - notizBreite - RAND_RECHTS;
+  // Day width in tenths of a pixel; never narrower than TAG_BREITE (then the view scrolls).
+  const tagBreite = Math.max(TAG_BREITE, Math.floor((frei / tage) * 10) / 10);
+  const zeitBreite = tage * tagBreite;
+  const breite = x0 + zeitBreite + notizBreite + RAND_RECHTS;
+  const xVon = (iso: string) => x0 + (tagNr(iso) - t0) * tagBreite;
 
   // Blocked bands (manual + exams), clipped to the axis.
   const roh: Omit<Band, "lane">[] = [];
@@ -515,7 +524,7 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
     const a = Math.max(tagNr(start), t0);
     const e = Math.min(tagNr(end), t0 + tage - 1);
     if (e < a) return;
-    roh.push({ x: x0 + (a - t0) * TAG_BREITE, w: (e - a + 1) * TAG_BREITE, name, kind, auto });
+    roh.push({ x: x0 + (a - t0) * tagBreite, w: (e - a + 1) * tagBreite, name, kind, auto });
   };
   for (const b of plan.blocked) band(b.name, b.start, b.end, b.kind, false);
   if (opt.ansicht.pruefungen) for (const p of opt.pruefungen) band(`Exam: ${p.name}`, p.start, p.end, "exam", true);
@@ -535,14 +544,14 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
     const naechster = mo === 12 ? `${y + 1}-01-01` : `${y}-${String(mo + 1).padStart(2, "0")}-01`;
     const a = Math.max(tagNr(m), t0);
     const e = Math.min(tagNr(naechster) - 1, t0 + tage - 1);
-    const w = (e - a + 1) * TAG_BREITE;
-    monate.push({ x: x0 + (a - t0) * TAG_BREITE, w, label: w >= 50 ? `${MONATE_EN[mo - 1]} ${y}` : w >= 22 ? MONATE_EN[mo - 1] : "" });
+    const w = (e - a + 1) * tagBreite;
+    monate.push({ x: x0 + (a - t0) * tagBreite, w, label: w >= 50 ? `${MONATE_EN[mo - 1]} ${y}` : w >= 22 ? MONATE_EN[mo - 1] : "" });
     m = naechster;
   }
   const wochen: Achse[] = [];
   for (let d = 0; d < tage; d += 7) {
     const iso = isoAusTagNr(t0 + d);
-    wochen.push({ x: x0 + d * TAG_BREITE, w: 7 * TAG_BREITE, label: String(isoWoche(iso)) });
+    wochen.push({ x: x0 + d * tagBreite, w: 7 * tagBreite, label: String(isoWoche(iso)) });
   }
 
   // Rows, bars and diamonds.
@@ -558,8 +567,8 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
       const e = Math.min(tagNr(it.end), t0 + tage - 1);
       if (e >= a) {
         balken.push({
-          x: x0 + (a - t0) * TAG_BREITE,
-          w: (e - a + 1) * TAG_BREITE,
+          x: x0 + (a - t0) * tagBreite,
+          w: (e - a + 1) * tagBreite,
           y: y + 5,
           h: ZEILE - 10,
           kind: it.kind,
@@ -572,7 +581,7 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
     }
     if (z.art === "ms") {
       const d = tagNr(z.ms!.date);
-      if (d >= t0 && d < t0 + tage) rauten.push({ x: xVon(z.ms!.date) + TAG_BREITE / 2, y: y + ZEILE / 2, ms: z.ms! });
+      if (d >= t0 && d < t0 + tage) rauten.push({ x: xVon(z.ms!.date) + tagBreite / 2, y: y + ZEILE / 2, ms: z.ms! });
     }
     y += ZEILE;
   }
@@ -581,15 +590,16 @@ export function ganttLayout(plan: ThesisPlan, opt: LayoutOptionen): GanttLayout 
   const linien: Linie[] = [];
   const imBereich = (iso: string) => tagNr(iso) >= t0 && tagNr(iso) < t0 + tage;
   if (opt.ansicht.abgabeLinien) {
-    if (imBereich(plan.plan.target_submission)) linien.push({ x: xVon(plan.plan.target_submission) + TAG_BREITE, label: "Target submission", art: "target" });
-    if (imBereich(plan.plan.hard_deadline)) linien.push({ x: xVon(plan.plan.hard_deadline) + TAG_BREITE, label: "Hard deadline", art: "deadline" });
+    if (imBereich(plan.plan.target_submission)) linien.push({ x: xVon(plan.plan.target_submission) + tagBreite, label: "Target submission", art: "target" });
+    if (imBereich(plan.plan.hard_deadline)) linien.push({ x: xVon(plan.plan.hard_deadline) + tagBreite, label: "Hard deadline", art: "deadline" });
   }
-  if (opt.ansicht.heute && imBereich(opt.heute)) linien.push({ x: xVon(opt.heute) + TAG_BREITE / 2, label: "Today", art: "heute" });
+  if (opt.ansicht.heute && imBereich(opt.heute)) linien.push({ x: xVon(opt.heute) + tagBreite / 2, label: "Today", art: "heute" });
 
   const yLegende = yZeilenEnde + LINIEN_LABEL;
   return {
     breite,
     hoehe: yLegende + LEGENDE,
+    tagBreite,
     labelBreite,
     notizBreite,
     x0,
