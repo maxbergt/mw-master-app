@@ -106,3 +106,13 @@ pub fn ics_write(path: String, content: String, shared: Option<String>) -> Res<(
     let shared = shared.map(PathBuf::from);
     mwmaster_core::export::write_ics(&PathBuf::from(path), &content, shared.as_deref())
 }
+
+// ---------------- thesis plan export ----------------
+
+/// Write a thesis plan export (.json, .png, .pdf) to the file chosen in the
+/// save dialog. Refuses paths inside the shared folder.
+#[tauri::command]
+pub fn plan_export_write(path: String, content: Vec<u8>, shared: Option<String>) -> Res<()> {
+    let shared = shared.map(PathBuf::from);
+    mwmaster_core::export::write_plan_export(&PathBuf::from(path), &content, shared.as_deref())
+}

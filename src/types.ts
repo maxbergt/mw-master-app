@@ -252,6 +252,8 @@ export interface Settings {
   einrichtungFertig: boolean;
   /** Exam conflicts: "yellow" up to this many calendar days apart (0 = off, max 7). */
   gelbGrenze: number;
+  /** Show the "Thesisplan" tab (Gantt chart of the thesis, 4.9). Off by default. */
+  thesisplan: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -261,6 +263,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backupDir: null,
   einrichtungFertig: false,
   gelbGrenze: 2,
+  thesisplan: false,
 };
 
 /** Saved state of the "Prüfungen" view (kv "pruefungsansicht", 4.8). */

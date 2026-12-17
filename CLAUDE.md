@@ -20,6 +20,9 @@ A desktop app for students of the **M.Sc. Maschinenwesen at TUM**:
    semester, schema 1.3) as month/week/list, estimates from the previous
    year, conflict levels red/orange/yellow, own exam date per Belegung,
    .ics export (spec §4.8, §5.6).
+5. **Thesisplan** – optional tab (Einstellungen toggle, default off): Gantt
+   chart of the own thesis, forms, JSON import/export, PNG and vector PDF
+   export; exam days from 4 appear automatically (spec §4.9).
 
 Owner: Max (chat in German). Users: Max and friends in the same programme.
 
@@ -98,14 +101,16 @@ src/
     pruefungen.ts       exam dates of a Belegung (own > real > estimate), main/repeat, conflicts
     pruefungsansicht.ts filters of the "Prüfungen" view, semester choice
     ics.ts              .ics export (CRLF, folding, escaping, VTIMEZONE, stable UIDs)
+    thesisplan.ts       thesis plan: model, import validation, exam days, Gantt geometry
     *.test.ts           node:test via tsx
   components/           Noten, Spielmodus, Plan, Katalog, ModulDetail, Charts,
                         BelegungDialog, Struktur, Einstellungen, Einrichtung, ui,
-                        Pruefungen + Kalender (month/week/list) + KalenderExport, Termine
+                        Pruefungen + Kalender (month/week/list) + KalenderExport, Termine,
+                        Thesisplan + GanttChart (SVG, English labels) + ganttExport (PNG/PDF)
 crates/mwmaster-core/   Tauri-free Rust core (builds/tests anywhere)
   db.rs                 SQLite schema + migrations, Belegungen CRUD, kv,
                         snapshot/restore (SCHEMA_VERSION 2, upgrade_snapshot)
-  export.rs             write the .ics export (never into the shared folder)
+  export.rs             write the .ics and thesis plan exports (never into the shared folder)
   backup.rs             atomic JSON backup write/read
   shared.rs             read-only access to the shared folder
 src-tauri/              Tauri shell: lib.rs (plugins, DB in AppState), commands.rs
@@ -114,8 +119,8 @@ examples/shared/        invented sample data (browser mode + tests)
 docs/ANFORDERUNGEN.md   product spec (German)
 ```
 
-kv keys: `settings`, `spiel`, `notizen`, `pruefungsansicht`, `cache:shared`,
-`cache:pruefungen`. Keys starting with
+kv keys: `settings`, `spiel`, `notizen`, `pruefungsansicht`, `thesisplan`,
+`thesisansicht`, `cache:shared`, `cache:pruefungen`. Keys starting with
 `cache:` are excluded from backups and survive a restore.
 
 ## Tests and checks

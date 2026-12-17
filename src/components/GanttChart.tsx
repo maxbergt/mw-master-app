@@ -1,0 +1,270 @@
+// The thesis plan as an SVG Gantt chart (docs/ANFORDERUNGEN.md 4.9). The
+// geometry comes from logic/thesisplan.ts; this file only draws it. The
+// chart is always light ("paper") with a fixed font so that the PNG and PDF
+// exports look the same as the view. All labels are English.
+import { forwardRef, type ReactElement } from "react";
+import type { BlockedKind, GanttLayout, Milestone, PlanItem, ThesisPlan } from "../logic/thesisplan";
+import { datumEn, kuerze } from "../logic/thesisplan";
+
+export const GANTT_FONT = "Helvetica, Arial, sans-serif";
+
+const INK = "#15202E";
+const MUTED = "#5A6778";
+const FAINT = "#8A95A5";
+const GRID = "#E3E7EC";
+const GRID_MONAT = "#B9C2CD";
+const ZEILEN_LINIE = "#EEF1F4";
+const BUFFER = "#8A95A5";
+
+export const BAND_STIL: Record<BlockedKind, { fill: string; opacity: number; text: string; bold: boolean; label: string }> = {
+  exam: { fill: "#D03B3B", opacity: 0.3, text: "#A11D1D", bold: true, label: "Exam" },
+  "exam prep": { fill: "#D03B3B", opacity: 0.1, text: "#B85450", bold: false, label: "Exam prep" },
+  vacation: { fill: "#2E9E5B", opacity: 0.15, text: "#23784A", bold: false, label: "Vacation" },
+  other: { fill: "#8A95A5", opacity: 0.18, text: "#5A6778", bold: false, label: "Blocked" },
+};
+
+const LINIE_STIL = {
+  heute: { stroke: "#D03B3B", dash: undefined, width: 1.6 },
+  target: { stroke: "#1D5FD1", dash: "5 3", width: 1.3 },
+  deadline: { stroke: "#B3261E", dash: "5 3", width: 1.3 },
+} as const;
+
+const ID_SPALTE = 40;
+
+const musterId = (farbe: string) => `hatch-${farbe.replace("#", "")}`;
+
+function Schraffur({ id, farbe, hintergrund }: { id: string; farbe: string; hintergrund: string }) {
+  return (
+    <pattern id={id} patternUnits="userSpaceOnUse" width={6} height={6} patternTransform="rotate(45)">
+      <rect width={6} height={6} fill={hintergrund} />
+      <line x1={0} y1={0} x2={0} y2={6} stroke={farbe} strokeWidth={2.2} />
+    </pattern>
+  );
+}
+
+function zeitraum(start: string, end: string): string {
+  return start === end ? datumEn(start) : `${datumEn(start, start.slice(0, 4) !== end.slice(0, 4))} – ${datumEn(end)}`;
+}
+
+interface Props {
+  plan: ThesisPlan;
+  layout: GanttLayout;
+  onItem?: (item: PlanItem) => void;
+  onMilestone?: (ms: Milestone) => void;
+}
+
+export const GanttChart = forwardRef<SVGSVGElement, Props>(function GanttChart({ plan, layout: l, onItem, onMilestone }, ref) {
+  const farben = [...new Set(plan.work_packages.map((w) => w.color))];
+  const zeitEnde = l.x0 + l.zeitBreite;
+  const kopf = plan.plan;
+  const unterzeile = [
+    kopf.version ? `Version ${kopf.version}` : null,
+    `Start ${datumEn(kopf.start)}`,
+    `Target submission ${datumEn(kopf.target_submission)}`,
+    `Hard deadline ${datumEn(kopf.hard_deadline)}`,
+  ]
+    .filter(Boolean)
+    .join("   ·   ");
+  const klick = (f?: () => void) => (f ? { onClick: f, style: { cursor: "pointer" } } : {});
+
+  // Legend entries (x positions add up from the left).
+  const legende: { label: string; zeichen: (x: number, y: number) => ReactElement }[] = [
+    { label: "Work", zeichen: (x, y) => <rect x={x} y={y - 5} width={18} height={10} rx={2} fill={MUTED} /> },
+    {
+      label: "Compute (cluster, unattended)",
+      zeichen: (x, y) => <rect x={x} y={y - 5} width={18} height={10} rx={2} fill="url(#hatch-legend)" stroke={MUTED} strokeWidth={1.2} />,
+    },
+    { label: "Buffer", zeichen: (x, y) => <rect x={x} y={y - 5} width={18} height={10} rx={2} fill="url(#hatch-buffer)" stroke={BUFFER} strokeWidth={1} /> },
+    { label: "Milestone", zeichen: (x, y) => <polygon points={`${x + 9},${y - 6} ${x + 15},${y} ${x + 9},${y + 6} ${x + 3},${y}`} fill={INK} /> },
+    ...(["exam", "exam prep", "vacation", "other"] as BlockedKind[]).map((k) => ({
+      label: BAND_STIL[k].label,
+      zeichen: (x: number, y: number) => <rect x={x} y={y - 6} width={14} height={12} fill={BAND_STIL[k].fill} fillOpacity={BAND_STIL[k].opacity} />,
+    })),
+    { label: "Today", zeichen: (x, y) => <line x1={x + 7} y1={y - 7} x2={x + 7} y2={y + 7} stroke={LINIE_STIL.heute.stroke} strokeWidth={1.6} /> },
+  ];
+  let lx = 8;
+  const legendeY = l.yLegende + 8;
+
+  return (
+    <svg
+      ref={ref}
+      xmlns="http://www.w3.org/2000/svg"
+      width={l.breite}
+      height={l.hoehe}
+      viewBox={`0 0 ${l.breite} ${l.hoehe}`}
+      fontFamily={GANTT_FONT}
+      fontSize={11}
+      role="img"
+      aria-label={`Gantt chart: ${kopf.title}`}
+    >
+      <defs>
+        {farben.map((f) => (
+          <Schraffur key={f} id={musterId(f)} farbe={f} hintergrund="#FFFFFF" />
+        ))}
+        <Schraffur id="hatch-buffer" farbe="#C3C9D1" hintergrund="#F3F4F6" />
+        <Schraffur id="hatch-legend" farbe={MUTED} hintergrund="#FFFFFF" />
+      </defs>
+      <rect x={0} y={0} width={l.breite} height={l.hoehe} fill="#FFFFFF" />
+
+      {/* plan header */}
+      <text x={8} y={24} fontSize={17} fontWeight="bold" fill={INK}>
+        {kopf.title}
+      </text>
+      <text x={8} y={43} fontSize={10.5} fill={MUTED}>
+        {unterzeile}
+      </text>
+
+      {/* blocked periods as bands across the whole chart */}
+      {l.baender.map((b, i) => {
+        const st = BAND_STIL[b.kind];
+        return (
+          <rect key={`band-${i}`} x={b.x} y={l.yMonate} width={b.w} height={l.yZeilenEnde - l.yMonate} fill={st.fill} fillOpacity={st.opacity}>
+            <title>{`${b.name} · ${st.label}${b.auto ? " (from exam dates)" : ""}`}</title>
+          </rect>
+        );
+      })}
+      {l.baender.map((b, i) => {
+        const st = BAND_STIL[b.kind];
+        const y = l.yBandLabels + b.lane * 13 + 10;
+        return (
+          <g key={`bl-${i}`}>
+            <line x1={b.x + 0.5} y1={y - 9} x2={b.x + 0.5} y2={l.yMonate} stroke={st.fill} strokeOpacity={0.6} strokeWidth={1} />
+            <text x={b.x + 3} y={y} fontSize={9.5} fill={st.text} fontWeight={st.bold ? "bold" : "normal"}>
+              {b.name}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* month and week axis */}
+      {l.monate.map((m, i) => (
+        <g key={`m-${i}`}>
+          <rect x={m.x} y={l.yMonate} width={m.w} height={18} fill="#F3F5F8" stroke={GRID_MONAT} strokeWidth={0.6} />
+          <text x={m.x + m.w / 2} y={l.yMonate + 12.5} textAnchor="middle" fontSize={10.5} fontWeight="bold" fill={INK}>
+            {m.label}
+          </text>
+        </g>
+      ))}
+      <text x={l.x0 - 6} y={l.yWochen + 11.5} textAnchor="end" fontSize={9} fill={FAINT}>
+        ISO week
+      </text>
+      {l.wochen.map((w, i) => (
+        <text key={`w-${i}`} x={w.x + w.w / 2} y={l.yWochen + 11.5} textAnchor="middle" fontSize={9} fill={MUTED}>
+          {w.label}
+        </text>
+      ))}
+      <line x1={0} y1={l.yZeilen} x2={zeitEnde + l.notizBreite} y2={l.yZeilen} stroke={GRID_MONAT} strokeWidth={0.8} />
+
+      {/* grid: weeks light, months darker */}
+      {l.wochen.map((w, i) => (
+        <line key={`g-${i}`} x1={w.x} y1={l.yWochen} x2={w.x} y2={l.yZeilenEnde} stroke={GRID} strokeWidth={0.6} />
+      ))}
+      {l.monate.slice(1).map((m, i) => (
+        <line key={`gm-${i}`} x1={m.x} y1={l.yMonate} x2={m.x} y2={l.yZeilenEnde} stroke={GRID_MONAT} strokeWidth={0.7} />
+      ))}
+      <line x1={zeitEnde} y1={l.yMonate} x2={zeitEnde} y2={l.yZeilenEnde} stroke={GRID_MONAT} strokeWidth={0.7} />
+      <line x1={l.x0} y1={l.yMonate} x2={l.x0} y2={l.yZeilenEnde} stroke={GRID_MONAT} strokeWidth={0.8} />
+
+      {/* rows */}
+      {l.zeilen.map((z, i) => {
+        const mitte = z.y + 15;
+        const trenner = <line x1={0} y1={z.y + 22} x2={zeitEnde + l.notizBreite} y2={z.y + 22} stroke={ZEILEN_LINIE} strokeWidth={0.8} />;
+        if (z.art === "wp" || z.art === "ms-kopf") {
+          return (
+            <g key={`z-${i}`}>
+              {trenner}
+              {z.wp ? <rect x={8} y={z.y + 6} width={10} height={10} rx={2} fill={z.wp.color} /> : null}
+              <text x={z.wp ? 24 : 8} y={mitte} fontWeight="bold" fill={INK}>
+                {kuerze(z.wp ? `${z.wp.id}  ${z.wp.name}` : "Milestones", l.labelBreite - (z.wp ? 30 : 14))}
+              </text>
+            </g>
+          );
+        }
+        const id = z.item?.id ?? z.ms!.id;
+        const name = z.item?.name ?? z.ms!.name;
+        const f = z.item ? onItem && (() => onItem(z.item!)) : onMilestone && (() => onMilestone(z.ms!));
+        return (
+          <g key={`z-${i}`}>
+            {trenner}
+            <g {...klick(f)}>
+              <text x={24} y={mitte} fill={FAINT} fontSize={10.5}>
+                {id}
+              </text>
+              <text x={24 + ID_SPALTE} y={mitte} fill={INK}>
+                {kuerze(name, l.labelBreite - 24 - ID_SPALTE - 8)}
+              </text>
+            </g>
+            {z.item?.note && l.notizBreite ? (
+              <text x={zeitEnde + 8} y={mitte} fontSize={10} fill={MUTED}>
+                {kuerze(z.item.note, l.notizBreite - 12)}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+
+      {/* bars */}
+      {l.balken.map((b) => {
+        const it = b.item;
+        const titel = `${it.id} ${it.name} · ${zeitraum(it.start, it.end)} · ${it.kind}${it.note ? ` · ${it.note}` : ""}`;
+        const fill = b.kind === "work" ? b.farbe : b.kind === "compute" ? `url(#${musterId(b.farbe)})` : "url(#hatch-buffer)";
+        const stroke = b.kind === "work" ? undefined : b.kind === "compute" ? b.farbe : BUFFER;
+        return (
+          <rect
+            key={`b-${it.id}`}
+            x={b.x}
+            y={b.y}
+            width={b.w}
+            height={b.h}
+            rx={2}
+            fill={fill}
+            stroke={stroke}
+            strokeWidth={b.kind === "compute" ? 1.4 : stroke ? 1 : undefined}
+            {...klick(onItem && (() => onItem(it)))}
+          >
+            <title>{titel}</title>
+          </rect>
+        );
+      })}
+
+      {/* milestones */}
+      {l.rauten.map((r) => (
+        <g key={`ms-${r.ms.id}`} {...klick(onMilestone && (() => onMilestone(r.ms)))}>
+          <polygon points={`${r.x},${r.y - 7} ${r.x + 7},${r.y} ${r.x},${r.y + 7} ${r.x - 7},${r.y}`} fill={INK} />
+          <text x={r.x + 11} y={r.y + 4} fontSize={10.5} fill={INK}>
+            {`${r.ms.name} (${datumEn(r.ms.date, false)})`}
+          </text>
+        </g>
+      ))}
+
+      {/* today, target submission, hard deadline */}
+      {l.linien.map((x) => {
+        const st = LINIE_STIL[x.art];
+        return (
+          <g key={x.art}>
+            <line x1={x.x} y1={l.yWochen} x2={x.x} y2={l.yZeilenEnde + 3} stroke={st.stroke} strokeWidth={st.width} strokeDasharray={st.dash} />
+            <text x={x.x} y={l.yZeilenEnde + 14} textAnchor="middle" fontSize={9.5} fontWeight="bold" fill={st.stroke}>
+              {x.label}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* legend */}
+      <g>
+        {legende.map((e) => {
+          const x = lx;
+          lx += 24 + e.label.length * 5.3 + 18;
+          return (
+            <g key={e.label}>
+              {e.zeichen(x, legendeY)}
+              <text x={x + 24} y={legendeY + 3.5} fontSize={10} fill={MUTED}>
+                {e.label}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    </svg>
+  );
+});

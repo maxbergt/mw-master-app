@@ -100,3 +100,60 @@ export async function speichereKalender(dateiname: string, inhalt: string, share
   await invoke("ics_write", { path: ziel, content: inhalt, shared: sharedPath });
   return ziel;
 }
+
+// ---------------- thesis plan export ----------------
+
+const EXPORT_TYP: Record<"json" | "png" | "pdf", { name: string; mime: string }> = {
+  json: { name: "Thesisplan (JSON)", mime: "application/json" },
+  png: { name: "PNG-Bild", mime: "image/png" },
+  pdf: { name: "PDF", mime: "application/pdf" },
+};
+
+/**
+ * Save a thesis plan export: save dialog in the desktop app, download in the
+ * browser. Returns the path (or "Download"), null if cancelled. Never writes
+ * into the shared folder (`sharedPath`).
+ */
+export async function speichereExport(
+  dateiname: string,
+  endung: "json" | "png" | "pdf",
+  inhalt: Uint8Array,
+  sharedPath: string | null,
+): Promise<string | null> {
+  const typ = EXPORT_TYP[endung];
+  if (!isTauri) {
+    const url = URL.createObjectURL(new Blob([inhalt as BlobPart], { type: typ.mime }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = dateiname;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return "Download";
+  }
+  const d = await import("@tauri-apps/plugin-dialog");
+  const pfad = await d.save({ title: "Speichern unter", defaultPath: dateiname, filters: [{ name: typ.name, extensions: [endung] }] });
+  if (!pfad) return null;
+  const ziel = new RegExp(`\\.${endung}$`, "i").test(pfad) ? pfad : `${pfad}.${endung}`;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("plan_export_write", { path: ziel, content: Array.from(inhalt), shared: sharedPath });
+  return ziel;
+}
+
+/** Let the user pick a text file (works in the desktop app and the browser); null if cancelled. */
+export function waehleTextDatei(accept: string): Promise<{ name: string; text: string } | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    input.addEventListener("change", () => {
+      const f = input.files?.[0];
+      if (!f) return resolve(null);
+      f.text().then(
+        (text) => resolve({ name: f.name, text }),
+        () => resolve(null),
+      );
+    });
+    input.addEventListener("cancel", () => resolve(null));
+    input.click();
+  });
+}

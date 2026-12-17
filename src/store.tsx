@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { backend } from "./api";
 import { berichtAusCache, verarbeitePruefungen, zuLesendePruefungen } from "./logic/pruefungsdaten";
 import { FALLBACK_REGELN, manifestGeaendert, verarbeite } from "./logic/shared";
+import { DEFAULT_THESIS_ANSICHT, pruefePlan, type ThesisAnsicht, type ThesisPlan } from "./logic/thesisplan";
 import type {
   Belegung,
   Modul,
@@ -22,6 +23,8 @@ const KEY_SETTINGS = "settings";
 const KEY_SPIEL = "spiel";
 const KEY_NOTIZEN = "notizen";
 const KEY_ANSICHT = "pruefungsansicht";
+const KEY_THESIS = "thesisplan";
+const KEY_THESIS_ANSICHT = "thesisansicht";
 /** "cache:" keys are left out of backups (see crates/mwmaster-core/src/db.rs). */
 const KEY_CACHE = "cache:shared";
 const KEY_PRUEF_CACHE = "cache:pruefungen";
@@ -55,6 +58,9 @@ interface Store {
   spiel: SpielZeile[];
   notizen: Record<string, string>;
   backupInfo: { zuletzt: string | null; pfad: string | null; fehler: string | null };
+  /** The thesis plan (4.9); null until one is created or imported. */
+  thesisplan: ThesisPlan | null;
+  thesisAnsicht: ThesisAnsicht;
 
   setSettings(patch: Partial<Settings>): Promise<void>;
   speichereBelegung(b: Belegung): Promise<Belegung>;
@@ -64,6 +70,9 @@ interface Store {
   setSpiel(zeilen: SpielZeile[]): Promise<void>;
   setNotiz(code: string, text: string): Promise<void>;
   setPruefungsAnsicht(patch: Partial<PruefungsAnsicht>): Promise<void>;
+  /** Replace the whole thesis plan (null deletes it). */
+  setThesisplan(plan: ThesisPlan | null): Promise<void>;
+  setThesisAnsicht(patch: Partial<ThesisAnsicht>): Promise<void>;
   backupJetzt(): Promise<void>;
   wiederherstellen(pfad: string): Promise<number>;
 }
@@ -74,6 +83,11 @@ export function useStore(): Store {
   const s = useContext(Ctx);
   if (!s) throw new Error("useStore outside StoreProvider");
   return s;
+}
+
+/** A stored thesis plan; a damaged entry is treated as "no plan" instead of crashing the tab. */
+function ladeThesisplan(raw: string | null): ThesisPlan | null {
+  return raw ? pruefePlan(parseJson<unknown>(raw, null)).plan : null;
 }
 
 function parseJson<T>(raw: string | null, fallback: T): T {
@@ -97,6 +111,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [spiel, setSpielState] = useState<SpielZeile[]>([]);
   const [notizen, setNotizen] = useState<Record<string, string>>({});
   const [backupInfo, setBackupInfo] = useState<Store["backupInfo"]>({ zuletzt: null, pfad: null, fehler: null });
+  const [thesisplan, setThesisplanState] = useState<ThesisPlan | null>(null);
+  const [thesisAnsicht, setThesisAnsichtState] = useState<ThesisAnsicht>(DEFAULT_THESIS_ANSICHT);
+  const thesisAnsichtRef = useRef(thesisAnsicht);
+  thesisAnsichtRef.current = thesisAnsicht;
 
   // Refs so callbacks always see the latest values without re-subscribing.
   const sharedRef = useRef<SharedData | null>(null);
@@ -163,7 +181,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       const be = await backend();
-      const [s, bs, cache, sp, nz, pc, an] = await Promise.all([
+      const [s, bs, cache, sp, nz, pc, an, tp, ta] = await Promise.all([
         be.kvGet(KEY_SETTINGS),
         be.belegungenList(),
         be.kvGet(KEY_CACHE),
@@ -171,6 +189,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         be.kvGet(KEY_NOTIZEN),
         be.kvGet(KEY_PRUEF_CACHE),
         be.kvGet(KEY_ANSICHT),
+        be.kvGet(KEY_THESIS),
+        be.kvGet(KEY_THESIS_ANSICHT),
       ]);
       if (cancelled) return;
       const st = { ...DEFAULT_SETTINGS, ...parseJson<Partial<Settings>>(s, {}) };
@@ -187,6 +207,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setPruefungsAnsichtState({ ...DEFAULT_PRUEFUNGS_ANSICHT, ...parseJson<Partial<PruefungsAnsicht>>(an, {}) });
       setSpielState(parseJson<SpielZeile[]>(sp, []));
       setNotizen(parseJson<Record<string, string>>(nz, {}));
+      setThesisplanState(ladeThesisplan(tp));
+      setThesisAnsichtState({ ...DEFAULT_THESIS_ANSICHT, ...parseJson<Partial<ThesisAnsicht>>(ta, {}) });
       setBereit(true);
       // Always read the shared folder on start (cheap: local files only).
       if (st.sharedPath) void leseShared();
@@ -249,6 +271,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     markDirty();
   }, []);
 
+  const setThesisplan = useCallback<Store["setThesisplan"]>(async (plan) => {
+    setThesisplanState(plan);
+    // An empty string reads back as "no plan" (the kv has no delete command).
+    await (await backend()).kvSet(KEY_THESIS, plan ? JSON.stringify(plan) : "");
+    markDirty();
+  }, []);
+
+  const setThesisAnsicht = useCallback<Store["setThesisAnsicht"]>(async (patch) => {
+    const next = { ...thesisAnsichtRef.current, ...patch };
+    thesisAnsichtRef.current = next;
+    setThesisAnsichtState(next);
+    await (await backend()).kvSet(KEY_THESIS_ANSICHT, JSON.stringify(next));
+    markDirty();
+  }, []);
+
   // ---------------- backup ----------------
 
   const backupJetzt = useCallback<Store["backupJetzt"]>(async () => {
@@ -272,12 +309,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const wiederherstellen = useCallback<Store["wiederherstellen"]>(async (pfad) => {
     const be = await backend();
     const n = await be.backupRestore(pfad);
-    const [s, bs, sp, nz, an] = await Promise.all([
+    const [s, bs, sp, nz, an, tp, ta] = await Promise.all([
       be.kvGet(KEY_SETTINGS),
       be.belegungenList(),
       be.kvGet(KEY_SPIEL),
       be.kvGet(KEY_NOTIZEN),
       be.kvGet(KEY_ANSICHT),
+      be.kvGet(KEY_THESIS),
+      be.kvGet(KEY_THESIS_ANSICHT),
     ]);
     // A backup from another computer may carry different folder paths; keep this computer's.
     const st = {
@@ -294,6 +333,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSpielState(parseJson<SpielZeile[]>(sp, []));
     setNotizen(parseJson<Record<string, string>>(nz, {}));
     setPruefungsAnsichtState({ ...DEFAULT_PRUEFUNGS_ANSICHT, ...parseJson<Partial<PruefungsAnsicht>>(an, {}) });
+    setThesisplanState(ladeThesisplan(tp));
+    const nta = { ...DEFAULT_THESIS_ANSICHT, ...parseJson<Partial<ThesisAnsicht>>(ta, {}) };
+    thesisAnsichtRef.current = nta;
+    setThesisAnsichtState(nta);
     return n;
   }, []);
 
@@ -314,6 +357,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     spiel,
     notizen,
     backupInfo,
+    thesisplan,
+    thesisAnsicht,
     setSettings,
     speichereBelegung,
     loescheBelegung,
@@ -321,6 +366,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSpiel,
     setNotiz,
     setPruefungsAnsicht,
+    setThesisplan,
+    setThesisAnsicht,
     backupJetzt,
     wiederherstellen,
   };

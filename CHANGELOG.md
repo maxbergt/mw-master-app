@@ -2,6 +2,15 @@
 
 Versionen nach [semver](https://semver.org/lang/de/). Die Versionsnummer vergibt Max beim Release.
 
+## Unveröffentlicht
+
+### Neu: Thesisplan
+
+- Neuer, optionaler Bereich **Thesisplan** (in den Einstellungen einschalten): Gantt-Diagramm für die Semester- oder Masterthesis mit Arbeitspaketen, Einträgen (Arbeit, Rechenzeit auf dem Cluster, Puffer), Meilensteinen und Sperrzeiten.
+- Wochenraster mit Monaten und ISO-Kalenderwochen, tagesgenaue Balken, Sperrzeiten als Bänder, Heute-Linie, Abgabeziel und Deadline, Legende. Beschriftung im Diagramm englisch.
+- Prüfungstage aus „Prüfungen“ erscheinen automatisch (nur sichere Termine, abschaltbar über das Zahnrad).
+- Bearbeiten über Formulare, Import/Export des ganzen Plans als JSON, Export als PNG und als Vektor-PDF (A4 quer).
+
 ## 0.3.0
 
 ### Neu: Prüfungstermine

@@ -1,5 +1,6 @@
-//! Writing the calendar export (.ics) to a file the user picked in the save
-//! dialog. The content is built in the frontend (`src/logic/ics.ts`).
+//! Writing exports to a file the user picked in the save dialog: the
+//! calendar (.ics, built in `src/logic/ics.ts`) and the thesis plan (.json,
+//! .png, .pdf, built in the frontend).
 
 use crate::backup::write_atomic;
 use std::path::Path;
@@ -7,16 +8,36 @@ use std::path::Path;
 /// Write `content` to `path`. Only `.ics` files, and never inside the shared
 /// folder (`shared`, if linked): the app does not write there.
 pub fn write_ics(path: &Path, content: &str, shared: Option<&Path>) -> Result<(), String> {
-    let ics = path.extension().map(|e| e.eq_ignore_ascii_case("ics")).unwrap_or(false);
-    if !ics {
+    if !hat_endung(path, &["ics"]) {
         return Err("Die Kalenderdatei muss auf .ics enden.".into());
     }
+    write_export(path, content.as_bytes(), shared)
+}
+
+/// File types the thesis plan export may write.
+pub const PLAN_ENDUNGEN: [&str; 3] = ["json", "png", "pdf"];
+
+/// Write a thesis plan export (.json, .png or .pdf). Same rules as `write_ics`.
+pub fn write_plan_export(path: &Path, content: &[u8], shared: Option<&Path>) -> Result<(), String> {
+    if !hat_endung(path, &PLAN_ENDUNGEN) {
+        return Err("Die Datei muss auf .json, .png oder .pdf enden.".into());
+    }
+    write_export(path, content, shared)
+}
+
+fn hat_endung(path: &Path, endungen: &[&str]) -> bool {
+    path.extension()
+        .map(|e| endungen.iter().any(|x| e.eq_ignore_ascii_case(x)))
+        .unwrap_or(false)
+}
+
+fn write_export(path: &Path, content: &[u8], shared: Option<&Path>) -> Result<(), String> {
     if let Some(shared) = shared {
         if liegt_in(path, shared) {
             return Err("In den geteilten Ordner schreibt die App nicht. Bitte einen anderen Ort wählen.".into());
         }
     }
-    write_atomic(path, content.as_bytes()).map_err(|e| e.to_string())
+    write_atomic(path, content).map_err(|e| e.to_string())
 }
 
 /// Whether `path` lies inside `ordner` (compared after resolving links and `..`).
@@ -59,5 +80,20 @@ mod tests {
         assert!(write_ics(&tricky, "x", Some(&shared)).is_err());
         let daneben = dir.path().join("x.ics");
         write_ics(&daneben, "x", Some(&shared)).unwrap();
+        // The thesis plan export follows the same rule.
+        assert!(write_plan_export(&shared.join("plan.pdf"), b"%PDF", Some(&shared)).is_err());
+        assert!(!shared.join("plan.pdf").exists());
+    }
+
+    #[test]
+    fn writes_thesis_plan_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["thesis-plan-v1.json", "thesis-plan-v1.png", "thesis-plan-v1.PDF"] {
+            let path = dir.path().join(name);
+            write_plan_export(&path, &[1, 2, 3], None).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), vec![1, 2, 3]);
+        }
+        assert!(write_plan_export(&dir.path().join("plan.exe"), b"x", None).is_err());
+        assert!(write_plan_export(&dir.path().join("plan"), b"x", None).is_err());
     }
 }

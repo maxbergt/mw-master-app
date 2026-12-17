@@ -208,6 +208,15 @@ export function Einstellungen() {
       </section>
 
       <section className="card stack">
+        <h2>Zusätzliche Bereiche</h2>
+        <label className="check">
+          <input type="checkbox" checked={settings.thesisplan} onChange={(e) => void setSettings({ thesisplan: e.target.checked })} />
+          „Thesisplan“ anzeigen: Gantt-Diagramm für die Semester- oder Masterthesis
+        </label>
+        <p className="small faint">Ausblenden löscht nichts; ein angelegter Plan bleibt gespeichert und ist im Backup enthalten.</p>
+      </section>
+
+      <section className="card stack">
         <h2>Meine Daten</h2>
         <p className="small muted">
           Deine Noten, dein Plan, der Spielmodus und deine Notizen liegen nur auf diesem Rechner. Updates und Neuinstallation lassen sie stehen.

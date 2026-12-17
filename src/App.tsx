@@ -6,16 +6,18 @@ import { Noten } from "./components/Noten";
 import { Plan } from "./components/Plan";
 import { Pruefungen } from "./components/Pruefungen";
 import { Spielmodus } from "./components/Spielmodus";
+import { Thesisplan } from "./components/Thesisplan";
 import { formatDatum, Icon } from "./components/ui";
 import { useStore } from "./store";
 
-type Seite = "noten" | "spiel" | "plan" | "pruefungen" | "katalog" | "einstellungen";
+type Seite = "noten" | "spiel" | "plan" | "pruefungen" | "thesis" | "katalog" | "einstellungen";
 
 const NAV: { id: Seite; label: string }[] = [
   { id: "noten", label: "Noten" },
   { id: "spiel", label: "Spielmodus" },
   { id: "plan", label: "Semesterplan" },
   { id: "pruefungen", label: "Prüfungen" },
+  { id: "thesis", label: "Thesisplan" },
   { id: "katalog", label: "Katalog" },
   { id: "einstellungen", label: "Einstellungen" },
 ];
@@ -34,7 +36,7 @@ export default function App() {
           <div className="brand-mark">MW</div>
           <div className="brand-name">MW Master</div>
         </div>
-        {NAV.map((n) => (
+        {NAV.filter((n) => n.id !== "thesis" || settings.thesisplan).map((n) => (
           <button key={n.id} className="nav-btn" aria-current={seite === n.id ? "page" : undefined} onClick={() => setSeite(n.id)}>
             <Icon name={n.id} />
             {n.label}
@@ -69,6 +71,7 @@ export default function App() {
           />
         ) : null}
         {seite === "pruefungen" ? <Pruefungen zuEinstellungen={() => setSeite("einstellungen")} /> : null}
+        {seite === "thesis" && settings.thesisplan ? <Thesisplan /> : null}
         {seite === "katalog" ? <Katalog zuEinstellungen={() => setSeite("einstellungen")} /> : null}
         {seite === "einstellungen" ? <Einstellungen /> : null}
       </main>

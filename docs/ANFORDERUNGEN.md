@@ -277,6 +277,42 @@ Für zwei Termine a und b mit Datum gilt (G = Gelb-Grenze aus den Einstellungen,
   - `UID` stabil (`<termin-id>@mwmaster`, bei eigenen Terminen `<belegung-id>-eigen@mwmaster`). So aktualisiert ein erneuter Import in Google Kalender oder Outlook die Termine, statt sie doppelt anzulegen.
   - Gespeichert wird über den Dateidialog.
 
+### 4.9 Thesisplan (Gantt-Diagramm)
+
+Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal; weitere Funktionen folgen.
+
+- **Sichtbarkeit:** Der Bereich „Thesisplan“ ist standardmäßig ausgeblendet und wird in den Einstellungen („Zusätzliche Bereiche“) eingeschaltet. Ausblenden löscht nichts.
+- **Daten** (privat, kv-Schlüssel `thesisplan`, im Backup enthalten; ein Plan pro Nutzer):
+  - Plan: Titel, Start, Abgabeziel (`target_submission`), harte Deadline, Versionsbezeichnung (z. B. „v1“).
+  - Arbeitspakete: ID (z. B. „WP1“), Name, Farbe (#RRGGBB).
+  - Einträge: ID (z. B. „3.1“), Arbeitspaket, Name, Start, Ende (einschließlich), Art `work` | `compute` | `buffer`, optionale Notiz. `compute` sind Rechenläufe auf dem Cluster, die unbeaufsichtigt laufen und Sperrzeiten überlappen dürfen.
+  - Meilensteine: ID (z. B. „M1“), Name, Datum.
+  - Sperrzeiten: Name, Start, Ende, Art `exam prep` | `exam` | `vacation` | `other`.
+- **Prüfungstage automatisch:** Prüfungen aus 4.8 erscheinen als Sperrzeit der Art `exam`, und zwar nur sichere Termine (eigener Termin oder echter Termin aus TUMonline) von Belegungen mit Status Idee, geplant oder angemeldet, keine Schätzungen. Termine am selben Tag werden zu einem Band zusammengefasst. Abschaltbar; Prüfungsvorbereitung und Urlaub werden von Hand eingetragen.
+- **Ansicht:** Plan-Kopf (Titel, Version, Daten), eine Zeile pro Eintrag unter einer Kopfzeile je Arbeitspaket (sortiert nach ID, natürliche Reihenfolge „1.2“ < „1.10“), Meilensteine als eigener Block unten. Zeitachse vom Montag der Startwoche bis zum Sonntag der Deadline-Woche, Wochenraster (Mo–So) mit Monatsköpfen und ISO-Kalenderwochen. Balken tagesgenau.
+  - `work` = voller Balken in der Farbe des Arbeitspakets, `compute` = schraffiert mit Rand in dieser Farbe, `buffer` = grau schraffiert, Meilenstein = Raute mit Beschriftung.
+  - Sperrzeiten als senkrechte Bänder über das ganze Diagramm, oben beschriftet; Prüfungstage kräftiger als Prüfungsvorbereitung.
+  - Heute-Linie, Linien für Abgabeziel und Deadline, Legende.
+  - Alle Beschriftungen im Diagramm sind englisch, die Formulare deutsch. Das Diagramm ist immer hell (wie im Export).
+- **Darstellung** (Zahnrad, kv-Schlüssel `thesisansicht`): Prüfungstage übernehmen, Heute-Linie, Abgabe-Linien, Notizen neben den Balken. Gilt für Ansicht und Export.
+- **Bearbeiten:** Hinzufügen, Bearbeiten und Löschen von Arbeitspaketen, Einträgen, Meilensteinen und Sperrzeiten über einfache Formulare; Klick auf einen Balken oder Meilenstein öffnet ihn. Jede Änderung wird geprüft wie ein Import (unten); eine geänderte Arbeitspaket-ID nimmt ihre Einträge mit, ein gelöschtes Arbeitspaket löscht seine Einträge (nach Rückfrage).
+- **Import/Export JSON:** der ganze Plan als eine Datei; Datumsangaben ISO, Enddaten einschließlich:
+  ```json
+  {
+    "plan": {"title": "...", "start": "2026-12-22", "target_submission": "2027-05-31",
+             "hard_deadline": "2027-06-22", "version": "v1"},
+    "work_packages": [{"id": "WP1", "name": "Planning & methodology", "color": "#0065BD"}],
+    "items": [{"id": "1.1", "wp": "WP1", "name": "Registration, work plan v1",
+               "start": "2026-12-17", "end": "2026-12-22", "kind": "work", "note": ""}],
+    "milestones": [{"id": "M1", "name": "Thesis registered", "date": "2026-12-22"}],
+    "blocked": [{"name": "Ski holiday", "start": "2027-01-16", "end": "2027-01-23",
+                 "kind": "vacation"}]
+  }
+  ```
+  Beim Import wird die ganze Datei geprüft (gültige Daten, Ende nicht vor Start, Deadline nicht vor Start, Abgabeziel nicht nach der Deadline, bekannte Arten, Farbe #RRGGBB, Arbeitspaket existiert, IDs eindeutig). Fehler werden alle aufgelistet und nichts wird übernommen. Ein gültiger Import ersetzt den aktuellen Plan nach einer Rückfrage. Fehlt `note`, gilt „“; unbekannte Felder werden ignoriert.
+- **Export PNG und PDF:** das Diagramm wie angezeigt. PNG in doppelter Auflösung; PDF als Vektorgrafik (jsPDF + svg2pdf.js) auf einer A4-Seite quer, auf die Seite skaliert. Gespeichert wird über den Dateidialog, nie in den geteilten Ordner.
+- **Nicht in dieser Version:** Abhängigkeiten, Drag & Drop, Fortschritt / Soll-Ist, mehrere Versionen nebeneinander, Aufwands- oder Stundenrechnung, Abgleich mit Kalender oder Todoist.
+
 ---
 
 ## 5. Datenformat der geteilten Daten (Vertrag)
