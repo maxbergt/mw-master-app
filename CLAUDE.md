@@ -150,7 +150,7 @@ tag goes out to his friends as an update.
 ### How updates reach users
 
 - Installed apps check
-  `https://github.com/massimomassivo/mw-master-app/releases/latest/download/latest.json`
+  `https://github.com/maxbergt/mw-master-app/releases/latest/download/latest.json`
   on start (and via Einstellungen → "Nach Updates suchen").
 - Only a **published GitHub release with a higher version** reaches
   installed apps. Pushes to `main` without a tag just build workflow
@@ -216,7 +216,9 @@ pass `--config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 - GitHub → Settings → Secrets → Actions: `TAURI_SIGNING_PRIVATE_KEY`
   (key file content) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 - `src-tauri/tauri.conf.json`: `plugins.updater.pubkey` = content of
-  `mw-master.key.pub`, endpoint with `massimomassivo`,
+  `mw-master.key.pub`, endpoint with `maxbergt` (the GitHub account was renamed from
+  `massimomassivo` in Dec 2026; GitHub redirects the old URL, which v0.3.0
+  and older still use, as long as nobody claims the old name),
   `bundle.createUpdaterArtifacts: true`. Don't change the pubkey —
   installed apps would reject every later update.
 - **v0.2.0 is the first release with a working updater.** The v0.1.0 tag

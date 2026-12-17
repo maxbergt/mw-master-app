@@ -2,7 +2,7 @@
 
 Versionen nach [semver](https://semver.org/lang/de/). Die Versionsnummer vergibt Max beim Release.
 
-## Unveröffentlicht
+## 0.4.0
 
 ### Neu: Thesisplan
 
@@ -15,6 +15,10 @@ Versionen nach [semver](https://semver.org/lang/de/). Die Versionsnummer vergibt
 - **Fortschritt** pro Eintrag als gefüllter Balkenanteil.
 - **Rückgängig/Wiederholen** mit Strg+Z / Strg+Y.
 - **Plandatei:** Der Plan lässt sich mit einer JSON-Datei verknüpfen. Änderungen an der Datei (z. B. durch Claude) übernimmt die App nach wenigen Sekunden, Änderungen in der App landen sofort in der Datei. Bei gleichzeitigen Änderungen hat die Datei Vorrang, die eigene Version lässt sich trotzdem speichern.
+
+### Technik
+
+- Updates kommen jetzt von `github.com/maxbergt/mw-master-app` (GitHub-Konto umbenannt). Ältere Versionen finden das Update weiter über die Weiterleitung von GitHub.
 
 ## 0.3.0
 
