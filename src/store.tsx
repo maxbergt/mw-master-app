@@ -5,7 +5,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { backend } from "./api";
 import { berichtAusCache, verarbeitePruefungen, zuLesendePruefungen } from "./logic/pruefungsdaten";
 import { FALLBACK_REGELN, manifestGeaendert, verarbeite } from "./logic/shared";
-import { DEFAULT_THESIS_ANSICHT, pruefePlan, type ThesisAnsicht, type ThesisPlan } from "./logic/thesisplan";
+import {
+  darfSchreiben,
+  DEFAULT_THESIS_ANSICHT,
+  exportiere,
+  gleicheDateiAb,
+  importiere,
+  pruefePlan,
+  type ThesisAnsicht,
+  type ThesisPlan,
+} from "./logic/thesisplan";
 import type {
   Belegung,
   Modul,
@@ -29,9 +38,27 @@ const KEY_THESIS_ANSICHT = "thesisansicht";
 const KEY_CACHE = "cache:shared";
 const KEY_PRUEF_CACHE = "cache:pruefungen";
 
+/** How often the linked thesis plan file is checked for outside changes (e.g. by Claude). */
+const THESIS_SYNC_MS = 2000;
+
 /** Re-check the shared folder at most once per hour while the app runs. */
 const AUTO_INTERVALL_MS = 60 * 60 * 1000;
 const BACKUP_VERZOEGERUNG_MS = 3000;
+
+/** State of the link to the thesis plan file (4.9). */
+export interface ThesisSync {
+  zustand: "aus" | "ok" | "fehler" | "fehlt" | "konflikt";
+  /** Problems of a broken file, or a read/write error. */
+  fehler: string[];
+  /** Last successful comparison (ISO). */
+  zuletzt: string | null;
+  /** "laden" = the file was just taken over from outside. */
+  letzteAktion: "laden" | "schreiben" | null;
+  /** The app's version that lost a conflict against the file. */
+  verworfen: ThesisPlan | null;
+}
+
+const SYNC_AUS: ThesisSync = { zustand: "aus", fehler: [], zuletzt: null, letzteAktion: null, verworfen: null };
 
 export interface EinleseStatus {
   laeuft: boolean;
@@ -61,6 +88,7 @@ interface Store {
   /** The thesis plan (4.9); null until one is created or imported. */
   thesisplan: ThesisPlan | null;
   thesisAnsicht: ThesisAnsicht;
+  thesisSync: ThesisSync;
 
   setSettings(patch: Partial<Settings>): Promise<void>;
   speichereBelegung(b: Belegung): Promise<Belegung>;
@@ -73,6 +101,13 @@ interface Store {
   /** Replace the whole thesis plan (null deletes it). */
   setThesisplan(plan: ThesisPlan | null): Promise<void>;
   setThesisAnsicht(patch: Partial<ThesisAnsicht>): Promise<void>;
+  /** Link a plan file: "laden" takes over an existing file, "anlegen" writes the current plan into it. */
+  verknuepfeThesisDatei(pfad: string, modus: "laden" | "anlegen"): Promise<void>;
+  trenneThesisDatei(): Promise<void>;
+  /** After a conflict: write the app's discarded version into the file after all. */
+  verworfeneVersionSpeichern(): Promise<void>;
+  /** After a conflict: keep the file's version and close the notice. */
+  verworfeneVersionVerwerfen(): void;
   backupJetzt(): Promise<void>;
   wiederherstellen(pfad: string): Promise<number>;
 }
@@ -115,6 +150,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [thesisAnsicht, setThesisAnsichtState] = useState<ThesisAnsicht>(DEFAULT_THESIS_ANSICHT);
   const thesisAnsichtRef = useRef(thesisAnsicht);
   thesisAnsichtRef.current = thesisAnsicht;
+  const [thesisSync, setThesisSync] = useState<ThesisSync>(SYNC_AUS);
+  const syncRef = useRef(thesisSync);
+  syncRef.current = thesisSync;
+  const thesisRef = useRef<ThesisPlan | null>(null);
+  thesisRef.current = thesisplan;
+  /** Text last seen in the linked file (written or read by the app). */
+  const gesehenRef = useRef<string | null>(null);
+  /** Serialises file access: a poll never runs in the middle of a write. */
+  const dateiKette = useRef<Promise<unknown>>(Promise.resolve());
+  const inKette = <T,>(f: () => Promise<T>): Promise<T> => {
+    const p = dateiKette.current.then(f, f);
+    dateiKette.current = p.catch(() => undefined);
+    return p;
+  };
 
   // Refs so callbacks always see the latest values without re-subscribing.
   const sharedRef = useRef<SharedData | null>(null);
@@ -271,12 +320,143 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     markDirty();
   }, []);
 
-  const setThesisplan = useCallback<Store["setThesisplan"]>(async (plan) => {
+  // ---------------- thesis plan and its linked file ----------------
+
+  const speichereThesisLokal = async (plan: ThesisPlan | null) => {
+    thesisRef.current = plan;
     setThesisplanState(plan);
     // An empty string reads back as "no plan" (the kv has no delete command).
     await (await backend()).kvSet(KEY_THESIS, plan ? JSON.stringify(plan) : "");
     markDirty();
+  };
+
+  /** Compare with the linked file and take over a valid outside change. */
+  const gleicheThesisAb = useCallback(
+    () =>
+      inKette(async () => {
+        const pfad = settingsRef.current.thesisDatei;
+        if (!pfad) return;
+        let text: string | null;
+        try {
+          text = await (await backend()).planFileRead(pfad);
+        } catch (e) {
+          setThesisSync((s) => ({ ...s, zustand: "fehler", fehler: [String(e instanceof Error ? e.message : e)] }));
+          return;
+        }
+        const r = gleicheDateiAb(text, gesehenRef.current, thesisRef.current);
+        const jetzt = new Date().toISOString();
+        if (r.art === "fehlt") {
+          setThesisSync((s) => ({ ...s, zustand: "fehlt", fehler: [] }));
+          return;
+        }
+        gesehenRef.current = text;
+        if (r.art === "fehler") {
+          setThesisSync((s) => ({ ...s, zustand: "fehler", fehler: r.fehler }));
+          return;
+        }
+        if (r.art === "laden") await speichereThesisLokal(r.plan);
+        setThesisSync((s) => ({
+          ...s,
+          zustand: s.zustand === "konflikt" ? "konflikt" : "ok",
+          fehler: [],
+          zuletzt: jetzt,
+          letzteAktion: r.art === "laden" ? "laden" : s.letzteAktion,
+        }));
+      }),
+    [],
+  );
+
+  /** Write the plan into the linked file, unless the file changed outside since last seen. */
+  const schreibeThesisDatei = (plan: ThesisPlan, erzwingen = false) =>
+    inKette(async () => {
+      const pfad = settingsRef.current.thesisDatei;
+      if (!pfad) return;
+      const be = await backend();
+      try {
+        const jetzt = await be.planFileRead(pfad);
+        if (!erzwingen && !darfSchreiben(jetzt, gesehenRef.current)) {
+          // Someone (e.g. Claude) changed the file a moment ago: the file wins.
+          const r = importiere(jetzt!);
+          gesehenRef.current = jetzt;
+          if (r.plan) {
+            await speichereThesisLokal(r.plan);
+            setThesisSync({ zustand: "konflikt", fehler: [], zuletzt: new Date().toISOString(), letzteAktion: "laden", verworfen: plan });
+            return;
+          }
+          // The outside version is broken: keep the app's version and overwrite it.
+        }
+        const text = exportiere(plan);
+        await be.planFileWrite(pfad, text, settingsRef.current.sharedPath);
+        gesehenRef.current = text;
+        setThesisSync((s) => ({ zustand: "ok", fehler: [], zuletzt: new Date().toISOString(), letzteAktion: "schreiben", verworfen: erzwingen ? null : s.verworfen }));
+      } catch (e) {
+        setThesisSync((s) => ({ ...s, zustand: "fehler", fehler: [`Schreiben fehlgeschlagen: ${String(e instanceof Error ? e.message : e)}`] }));
+      }
+    });
+
+  const setThesisplan = useCallback<Store["setThesisplan"]>(async (plan) => {
+    await speichereThesisLokal(plan);
+    if (!settingsRef.current.thesisDatei) return;
+    if (plan) await schreibeThesisDatei(plan);
+    else {
+      // Deleting the plan unlinks the file; the file itself stays.
+      await setSettings({ thesisDatei: null });
+      gesehenRef.current = null;
+      setThesisSync(SYNC_AUS);
+    }
   }, []);
+
+  const verknuepfeThesisDatei = useCallback<Store["verknuepfeThesisDatei"]>(async (pfad, modus) => {
+    const be = await backend();
+    if (modus === "laden") {
+      const text = await be.planFileRead(pfad);
+      if (text == null) throw new Error("Die Datei gibt es nicht.");
+      const r = importiere(text);
+      if (!r.plan) throw new Error(`Die Datei ist kein gültiger Thesisplan:\n${r.fehler.slice(0, 8).join("\n")}`);
+      await setSettings({ thesisDatei: pfad });
+      gesehenRef.current = text;
+      await speichereThesisLokal(r.plan);
+      setThesisSync({ zustand: "ok", fehler: [], zuletzt: new Date().toISOString(), letzteAktion: "laden", verworfen: null });
+    } else {
+      const plan = thesisRef.current;
+      if (!plan) throw new Error("Es gibt noch keinen Plan.");
+      const text = exportiere(plan);
+      await be.planFileWrite(pfad, text, settingsRef.current.sharedPath);
+      await setSettings({ thesisDatei: pfad });
+      gesehenRef.current = text;
+      setThesisSync({ zustand: "ok", fehler: [], zuletzt: new Date().toISOString(), letzteAktion: "schreiben", verworfen: null });
+    }
+  }, []);
+
+  const trenneThesisDatei = useCallback<Store["trenneThesisDatei"]>(async () => {
+    await setSettings({ thesisDatei: null });
+    gesehenRef.current = null;
+    setThesisSync(SYNC_AUS);
+  }, []);
+
+  const verworfeneVersionSpeichern = useCallback<Store["verworfeneVersionSpeichern"]>(async () => {
+    const v = syncRef.current.verworfen;
+    if (!v) return;
+    await speichereThesisLokal(v);
+    await schreibeThesisDatei(v, true);
+  }, []);
+
+  const verworfeneVersionVerwerfen = useCallback(() => {
+    setThesisSync((s) => ({ ...s, zustand: s.zustand === "konflikt" ? "ok" : s.zustand, verworfen: null }));
+  }, []);
+
+  // Poll the linked file while the tab is switched on (cheap: one small local file).
+  useEffect(() => {
+    if (!bereit || !settings.thesisplan || !settings.thesisDatei) return;
+    void gleicheThesisAb();
+    const t = window.setInterval(() => void gleicheThesisAb(), THESIS_SYNC_MS);
+    const fokus = () => void gleicheThesisAb();
+    window.addEventListener("focus", fokus);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener("focus", fokus);
+    };
+  }, [bereit, settings.thesisplan, settings.thesisDatei, gleicheThesisAb]);
 
   const setThesisAnsicht = useCallback<Store["setThesisAnsicht"]>(async (patch) => {
     const next = { ...thesisAnsichtRef.current, ...patch };
@@ -324,6 +504,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...parseJson<Partial<Settings>>(s, {}),
       sharedPath: settingsRef.current.sharedPath,
       backupDir: settingsRef.current.backupDir,
+      thesisDatei: settingsRef.current.thesisDatei,
       einrichtungFertig: true,
     };
     settingsRef.current = st;
@@ -333,7 +514,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSpielState(parseJson<SpielZeile[]>(sp, []));
     setNotizen(parseJson<Record<string, string>>(nz, {}));
     setPruefungsAnsichtState({ ...DEFAULT_PRUEFUNGS_ANSICHT, ...parseJson<Partial<PruefungsAnsicht>>(an, {}) });
-    setThesisplanState(ladeThesisplan(tp));
+    const tpl = ladeThesisplan(tp);
+    thesisRef.current = tpl;
+    setThesisplanState(tpl);
+    // With a linked file, the file stays the source: the next check takes it over again.
+    gesehenRef.current = null;
     const nta = { ...DEFAULT_THESIS_ANSICHT, ...parseJson<Partial<ThesisAnsicht>>(ta, {}) };
     thesisAnsichtRef.current = nta;
     setThesisAnsichtState(nta);
@@ -359,6 +544,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     backupInfo,
     thesisplan,
     thesisAnsicht,
+    thesisSync,
     setSettings,
     speichereBelegung,
     loescheBelegung,
@@ -368,6 +554,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setPruefungsAnsicht,
     setThesisplan,
     setThesisAnsicht,
+    verknuepfeThesisDatei,
+    trenneThesisDatei,
+    verworfeneVersionSpeichern,
+    verworfeneVersionVerwerfen,
     backupJetzt,
     wiederherstellen,
   };

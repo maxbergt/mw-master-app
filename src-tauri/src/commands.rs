@@ -116,3 +116,9 @@ pub fn plan_export_write(path: String, content: Vec<u8>, shared: Option<String>)
     let shared = shared.map(PathBuf::from);
     mwmaster_core::export::write_plan_export(&PathBuf::from(path), &content, shared.as_deref())
 }
+
+/// Content of the linked thesis plan file; `None` if it does not exist.
+#[tauri::command]
+pub fn plan_file_read(path: String) -> Res<Option<String>> {
+    mwmaster_core::export::read_plan_file(&PathBuf::from(path))
+}

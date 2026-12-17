@@ -25,6 +25,21 @@ pub fn write_plan_export(path: &Path, content: &[u8], shared: Option<&Path>) -> 
     write_export(path, content, shared)
 }
 
+/// Content of the linked thesis plan file (.json only), `None` if it does not
+/// exist. Reading is allowed anywhere (also inside the shared folder).
+pub fn read_plan_file(path: &Path) -> Result<Option<String>, String> {
+    if !hat_endung(path, &["json"]) {
+        return Err("Die Plandatei muss auf .json enden.".into());
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(|s| Some(s.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(s)))
+            .map_err(|_| "Die Plandatei ist kein UTF-8-Text.".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn hat_endung(path: &Path, endungen: &[&str]) -> bool {
     path.extension()
         .map(|e| endungen.iter().any(|x| e.eq_ignore_ascii_case(x)))
@@ -83,6 +98,16 @@ mod tests {
         // The thesis plan export follows the same rule.
         assert!(write_plan_export(&shared.join("plan.pdf"), b"%PDF", Some(&shared)).is_err());
         assert!(!shared.join("plan.pdf").exists());
+    }
+
+    #[test]
+    fn reads_the_linked_plan_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thesis-plan.json");
+        assert_eq!(read_plan_file(&path).unwrap(), None);
+        write_plan_export(&path, "\u{feff}{\"a\":1}".as_bytes(), None).unwrap();
+        assert_eq!(read_plan_file(&path).unwrap().as_deref(), Some("{\"a\":1}"), "BOM is dropped");
+        assert!(read_plan_file(&dir.path().join("plan.txt")).is_err());
     }
 
     #[test]

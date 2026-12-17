@@ -254,6 +254,8 @@ export interface Settings {
   gelbGrenze: number;
   /** Show the "Thesisplan" tab (Gantt chart of the thesis, 4.9). Off by default. */
   thesisplan: boolean;
+  /** Linked thesis plan file (JSON, 4.9); null = not linked. Per computer, like sharedPath. */
+  thesisDatei: string | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -264,6 +266,7 @@ export const DEFAULT_SETTINGS: Settings = {
   einrichtungFertig: false,
   gelbGrenze: 2,
   thesisplan: false,
+  thesisDatei: null,
 };
 
 /** Saved state of the "Prüfungen" view (kv "pruefungsansicht", 4.8). */

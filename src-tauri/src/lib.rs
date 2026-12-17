@@ -39,6 +39,7 @@ pub fn run() {
             commands::data_dir,
             commands::ics_write,
             commands::plan_export_write,
+            commands::plan_file_read,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

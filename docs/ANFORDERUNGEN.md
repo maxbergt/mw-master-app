@@ -310,6 +310,12 @@ Ein Gantt-Diagramm für die eigene Semester- oder Masterthesis. Bewusst minimal;
   }
   ```
   Beim Import wird die ganze Datei geprüft (gültige Daten, Ende nicht vor Start, Deadline nicht vor Start, Abgabeziel nicht nach der Deadline, bekannte Arten, Farbe #RRGGBB, Arbeitspaket existiert, IDs eindeutig). Fehler werden alle aufgelistet und nichts wird übernommen. Ein gültiger Import ersetzt den aktuellen Plan nach einer Rückfrage. Fehlt `note`, gilt „“; unbekannte Felder werden ignoriert.
+- **Plandatei (Datei-Sync):** Der Plan lässt sich mit einer JSON-Datei im Import/Export-Format verknüpfen (neu anlegen aus dem aktuellen Plan oder vorhandene Datei übernehmen), z. B. in einem Ordner, auf den Claude Zugriff hat. Dann ist die Datei die Quelle:
+  - Die App liest die Datei alle 2 Sekunden und beim Fokussieren des Fensters (solange der Bereich eingeschaltet ist). Ist sie anders als zuletzt gesehen und gültig, wird sie übernommen; eine nur anders formatierte Datei gilt als unverändert.
+  - Jede Änderung in der App wird sofort in die Datei geschrieben (Format wie beim Export, 2 Leerzeichen eingerückt).
+  - **Konflikt:** Wurde die Datei seit dem letzten Abgleich außerhalb geändert, während in der App etwas geändert wurde, gewinnt die Datei. Die App-Version geht nicht verloren: Hinweis mit „Meine Version trotzdem speichern“ (überschreibt die Datei) oder „Version aus der Datei behalten“.
+  - Eine fehlerhafte Datei wird nicht übernommen; angezeigt wird der letzte gültige Stand mit den Fehlern, bis die Datei wieder gültig ist. Eine fehlende Datei legt die nächste Änderung in der App neu an.
+  - Der Pfad gilt pro Rechner (Einstellung `thesisDatei`, bleibt beim Wiederherstellen eines Backups erhalten). Den Plan löschen löst die Verknüpfung, die Datei bleibt. In den geteilten Ordner wird nie geschrieben.
 - **Export PNG und PDF:** das Diagramm wie angezeigt. PNG in doppelter Auflösung; PDF als Vektorgrafik (jsPDF + svg2pdf.js) auf einer A4-Seite quer, auf die Seite skaliert. Gespeichert wird über den Dateidialog, nie in den geteilten Ordner.
 - **Nicht in dieser Version:** Abhängigkeiten, Drag & Drop, Fortschritt / Soll-Ist, mehrere Versionen nebeneinander, Aufwands- oder Stundenrechnung, Abgleich mit Kalender oder Todoist.
 

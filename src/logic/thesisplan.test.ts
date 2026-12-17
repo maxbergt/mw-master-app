@@ -2,11 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Belegung, Modul, PruefungsCache, PruefungsTermin, Status } from "../types";
 import {
+  darfSchreiben,
   DEFAULT_THESIS_ANSICHT,
   dateiname,
   datumEn,
   exportiere,
   ganttLayout,
+  gleicheDateiAb,
   importiere,
   isoWoche,
   istIsoDatum,
@@ -283,4 +285,27 @@ test("labels are cut with an ellipsis", () => {
   assert.equal(kuerze("short", 100), "short");
   const k = kuerze("a very long label that does not fit", 60);
   assert.ok(k.endsWith("…") && k.length <= 10);
+});
+
+// ---------------- file sync ----------------
+
+test("file sync: only a changed, valid file is loaded; broken files are reported; reformatting is no change", () => {
+  const p = beispiel();
+  const text = exportiere(p);
+  assert.deepEqual(gleicheDateiAb(null, text, p), { art: "fehlt" });
+  assert.deepEqual(gleicheDateiAb(text, text, p), { art: "unveraendert" });
+  assert.deepEqual(gleicheDateiAb(JSON.stringify(JSON.parse(text)), text, p), { art: "unveraendert" }, "same plan, other formatting");
+  const geaendert = { ...p, milestones: [...p.milestones, { id: "M3", name: "New", date: "2027-04-01" }] };
+  const r = gleicheDateiAb(exportiere(geaendert), text, p);
+  assert.equal(r.art, "laden");
+  assert.equal(r.art === "laden" && r.plan.milestones.length, 3);
+  const kaputt = gleicheDateiAb('{"plan": {}}', text, p);
+  assert.equal(kaputt.art, "fehler");
+  assert.equal(gleicheDateiAb("", null, null).art, "fehler", "an empty file is broken, not missing");
+});
+
+test("file sync: the app only overwrites a file it has seen in its current state", () => {
+  assert.ok(darfSchreiben(null, null), "missing file: create it");
+  assert.ok(darfSchreiben("a", "a"));
+  assert.ok(!darfSchreiben("b", "a"), "changed outside the app since last seen");
 });

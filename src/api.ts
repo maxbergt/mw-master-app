@@ -22,6 +22,10 @@ export interface Backend {
   /** Replace private data with a backup/import file; returns the number of Belegungen. */
   backupRestore(path: string): Promise<number>;
   dataDir(): Promise<string>;
+  /** Linked thesis plan file (4.9): its text, null if it does not exist. */
+  planFileRead(path: string): Promise<string | null>;
+  /** Write the linked thesis plan file. Refused inside the shared folder. */
+  planFileWrite(path: string, content: string, shared: string | null): Promise<void>;
 }
 
 async function tauriBackend(): Promise<Backend> {
@@ -38,6 +42,9 @@ async function tauriBackend(): Promise<Backend> {
     backupWrite: (dir) => invoke("backup_write", { dir }),
     backupRestore: (path) => invoke("backup_restore", { path }),
     dataDir: () => invoke("data_dir"),
+    planFileRead: (path) => invoke("plan_file_read", { path }),
+    planFileWrite: (path, content, shared) =>
+      invoke("plan_export_write", { path, content: Array.from(new TextEncoder().encode(content)), shared }),
   };
 }
 
@@ -125,6 +132,9 @@ function browserBackend(): Backend {
       throw new Error("Wiederherstellen geht nur in der Desktop-App.");
     },
     dataDir: async () => "localStorage (Browser-Modus)",
+    // Files are simulated in localStorage ("mwm:datei:<path>"), so the sync can be tried in the browser.
+    planFileRead: async (path) => ls.get("datei:" + path),
+    planFileWrite: async (path, content) => ls.set("datei:" + path, content),
   };
 }
 

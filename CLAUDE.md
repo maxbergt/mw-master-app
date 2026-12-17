@@ -22,7 +22,8 @@ A desktop app for students of the **M.Sc. Maschinenwesen at TUM**:
    .ics export (spec §4.8, §5.6).
 5. **Thesisplan** – optional tab (Einstellungen toggle, default off): Gantt
    chart of the own thesis, forms, JSON import/export, PNG and vector PDF
-   export; exam days from 4 appear automatically (spec §4.9).
+   export; exam days from 4 appear automatically; optional two-way sync with
+   a linked JSON file so Claude can edit the plan (spec §4.9).
 
 Owner: Max (chat in German). Users: Max and friends in the same programme.
 
@@ -110,7 +111,8 @@ src/
 crates/mwmaster-core/   Tauri-free Rust core (builds/tests anywhere)
   db.rs                 SQLite schema + migrations, Belegungen CRUD, kv,
                         snapshot/restore (SCHEMA_VERSION 2, upgrade_snapshot)
-  export.rs             write the .ics and thesis plan exports (never into the shared folder)
+  export.rs             write the .ics and thesis plan exports (never into the shared folder),
+                        read the linked thesis plan file
   backup.rs             atomic JSON backup write/read
   shared.rs             read-only access to the shared folder
 src-tauri/              Tauri shell: lib.rs (plugins, DB in AppState), commands.rs

@@ -157,3 +157,18 @@ export function waehleTextDatei(accept: string): Promise<{ name: string; text: s
     input.click();
   });
 }
+
+/** Pick where a new linked plan file goes (save dialog); null if cancelled. */
+export async function waehleNeueJsonDatei(titel: string, dateiname: string): Promise<string | null> {
+  if (!isTauri) return window.prompt(`${titel}\n(Browser-Modus: die Datei wird nur simuliert)`, dateiname) || null;
+  const d = await import("@tauri-apps/plugin-dialog");
+  const pfad = await d.save({ title: titel, defaultPath: dateiname, filters: [{ name: "Thesisplan (JSON)", extensions: ["json"] }] });
+  if (!pfad) return null;
+  return /\.json$/i.test(pfad) ? pfad : `${pfad}.json`;
+}
+
+/** Pick an existing plan file to link; in the browser a name typed by hand. */
+export async function waehleVorhandeneJsonDatei(titel: string): Promise<string | null> {
+  if (!isTauri) return window.prompt(`${titel}\n(Browser-Modus: Name einer simulierten Datei)`, "thesis-plan.json") || null;
+  return pickJsonFile(titel);
+}

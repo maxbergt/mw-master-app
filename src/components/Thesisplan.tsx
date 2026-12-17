@@ -28,11 +28,12 @@ import {
   type ThesisPlan,
   type WorkPackage,
 } from "../logic/thesisplan";
-import { bestaetigen, speichereExport, waehleTextDatei } from "../platform";
+import { isTauri } from "../api";
+import { bestaetigen, speichereExport, waehleNeueJsonDatei, waehleTextDatei, waehleVorhandeneJsonDatei } from "../platform";
 import { useStore } from "../store";
 import { BAND_STIL, GanttChart } from "./GanttChart";
 import { alsPdf, alsPng } from "./ganttExport";
-import { Icon, Modal } from "./ui";
+import { formatDatum, Icon, Modal } from "./ui";
 
 const heute = () => new Date().toLocaleDateString("sv-SE"); // local date as ISO
 
@@ -46,7 +47,7 @@ type Bearbeiten =
 type Meldung = { art: "ok" | "bad"; text: string; liste?: string[] };
 
 export function Thesisplan() {
-  const { thesisplan: plan, setThesisplan, thesisAnsicht, setThesisAnsicht, belegungen, pruefungen, modulMap, settings } = useStore();
+  const { thesisplan: plan, setThesisplan, thesisAnsicht, setThesisAnsicht, belegungen, pruefungen, modulMap, settings, verknuepfeThesisDatei } = useStore();
   const [edit, setEdit] = useState<Bearbeiten | null>(null);
   const [meldung, setMeldung] = useState<Meldung | null>(null);
   const [optionenOffen, setOptionenOffen] = useState(false);
@@ -97,6 +98,22 @@ export function Thesisplan() {
       setMeldung({ art: "bad", text: `Export fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}` });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function dateiVerknuepfen(modus: "laden" | "anlegen") {
+    setMeldung(null);
+    const pfad =
+      modus === "laden"
+        ? await waehleVorhandeneJsonDatei("Vorhandene Plandatei verknüpfen")
+        : await waehleNeueJsonDatei("Plandatei anlegen", plan ? dateiname(plan, "json") : "thesis-plan.json");
+    if (!pfad) return;
+    if (modus === "laden" && plan && !(await bestaetigen(`Der aktuelle Plan „${plan.plan.title}“ wird durch den Inhalt der Datei ersetzt. Fortfahren?`))) return;
+    try {
+      await verknuepfeThesisDatei(pfad, modus);
+      setMeldung({ art: "ok", text: `Verknüpft mit ${pfad}. Änderungen an der Datei werden automatisch übernommen.` });
+    } catch (e) {
+      setMeldung({ art: "bad", text: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -171,6 +188,7 @@ export function Thesisplan() {
               Neuen Plan anlegen
             </button>
             <button onClick={() => void importieren()}>JSON importieren …</button>
+            <button onClick={() => void dateiVerknuepfen("laden")}>Mit Plandatei verknüpfen …</button>
           </div>
           <FormatHilfe />
         </section>
@@ -238,6 +256,8 @@ export function Thesisplan() {
         </section>
       ) : null}
 
+      <SyncHinweis />
+
       <section className="card gantt-papier">
         <div className="table-wrap">
           <GanttChart
@@ -278,6 +298,8 @@ export function Thesisplan() {
           <dd>{datumDe(plan.plan.hard_deadline)}</dd>
         </dl>
       </section>
+
+      <DateiSync verknuepfen={(m) => void dateiVerknuepfen(m)} />
 
       <Liste
         titel="Arbeitspakete"
@@ -447,6 +469,93 @@ export function Thesisplan() {
         />
       ) : null}
     </div>
+  );
+}
+
+// ---------------- file sync ----------------
+
+/** Banner above the chart when the linked file needs attention. */
+function SyncHinweis() {
+  const { thesisSync: s, settings, verworfeneVersionSpeichern, verworfeneVersionVerwerfen } = useStore();
+  if (!settings.thesisDatei) return null;
+  if (s.zustand === "konflikt" && s.verworfen) {
+    return (
+      <div className="notice warn">
+        <div className="stack" style={{ gap: 6 }}>
+          <span>
+            Die Plandatei wurde gerade außerhalb der App geändert (z. B. von Claude), während du hier etwas geändert hast. Die Datei hat Vorrang; deine letzte Änderung wurde nicht
+            gespeichert.
+          </span>
+          <div className="row">
+            <button onClick={() => void verworfeneVersionSpeichern()}>Meine Version trotzdem speichern</button>
+            <button className="ghost" onClick={verworfeneVersionVerwerfen}>
+              Version aus der Datei behalten
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (s.zustand === "fehler") {
+    return (
+      <div className="notice bad">
+        <div>
+          Die Plandatei hat Fehler; angezeigt wird der letzte gültige Stand. Sobald die Datei wieder gültig ist, wird sie übernommen.
+          <ul>
+            {s.fehler.slice(0, 10).map((f) => (
+              <li key={f}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+  if (s.zustand === "fehlt") {
+    return <div className="notice warn">Die verknüpfte Plandatei wurde nicht gefunden: {settings.thesisDatei}. Die nächste Änderung in der App legt sie neu an.</div>;
+  }
+  return null;
+}
+
+function DateiSync({ verknuepfen }: { verknuepfen: (modus: "laden" | "anlegen") => void }) {
+  const { thesisSync: s, settings, trenneThesisDatei } = useStore();
+  return (
+    <section className="card stack">
+      <div className="row between">
+        <h2>Plandatei</h2>
+        <div className="row">
+          {settings.thesisDatei ? (
+            <button onClick={() => void trenneThesisDatei()}>Verknüpfung lösen</button>
+          ) : (
+            <>
+              <button onClick={() => verknuepfen("anlegen")}>Als Datei speichern und verknüpfen …</button>
+              <button onClick={() => verknuepfen("laden")}>Vorhandene Datei verknüpfen …</button>
+            </>
+          )}
+        </div>
+      </div>
+      {settings.thesisDatei ? (
+        <dl className="kv">
+          <dt>Datei</dt>
+          <dd className="mono small">{settings.thesisDatei}</dd>
+          <dt>Abgleich</dt>
+          <dd>
+            {s.zustand === "ok" || s.zustand === "konflikt"
+              ? `zuletzt ${formatDatum(s.zuletzt, true)}${s.letzteAktion === "laden" ? " · Änderung aus der Datei übernommen" : s.letzteAktion === "schreiben" ? " · in die Datei geschrieben" : ""}`
+              : s.zustand === "fehler"
+                ? "Datei fehlerhaft, letzter gültiger Stand wird angezeigt"
+                : s.zustand === "fehlt"
+                  ? "Datei nicht gefunden"
+                  : "–"}
+          </dd>
+        </dl>
+      ) : null}
+      <p className="small muted">
+        Mit einer verknüpften JSON-Datei (gleiches Format wie Import/Export) kann z. B. Claude den Plan direkt bearbeiten: Liegt die Datei in einem Ordner, auf den Claude Zugriff hat,
+        übernimmt die App Änderungen nach wenigen Sekunden von selbst. Was du hier änderst, wird sofort in die Datei geschrieben. Ändern sich beide gleichzeitig, hat die Datei Vorrang.
+        Nicht im geteilten Ordner möglich.
+        {!isTauri ? " (Im Browser-Modus wird die Datei nur simuliert.)" : ""}
+      </p>
+    </section>
   );
 }
 

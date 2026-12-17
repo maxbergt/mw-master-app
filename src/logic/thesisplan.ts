@@ -630,3 +630,38 @@ export function neuerPlan(heute: string): ThesisPlan {
     blocked: [],
   };
 }
+
+// ---------------- file sync ----------------
+
+/** What to do after reading the linked plan file. */
+export type DateiAbgleich =
+  | { art: "unveraendert" }
+  | { art: "fehlt" }
+  /** The file changed and is valid: take it over. */
+  | { art: "laden"; plan: ThesisPlan }
+  /** The file changed but is broken: keep the current plan, show the problems. */
+  | { art: "fehler"; fehler: string[] };
+
+/**
+ * Compare the file's text with the text last seen in it (`gesehen`). Only a
+ * change counts, so a broken file is reported once and a file the app wrote
+ * itself is not loaded again. A change that only reformats the current plan
+ * counts as unchanged.
+ */
+export function gleicheDateiAb(text: string | null, gesehen: string | null, aktuell: ThesisPlan | null): DateiAbgleich {
+  if (text == null) return { art: "fehlt" };
+  if (text === gesehen) return { art: "unveraendert" };
+  const r = importiere(text);
+  if (!r.plan) return { art: "fehler", fehler: r.fehler };
+  if (aktuell && exportiere(aktuell) === exportiere(r.plan)) return { art: "unveraendert" };
+  return { art: "laden", plan: r.plan };
+}
+
+/**
+ * Before the app writes a change into the file: if the file changed since it
+ * was last seen (e.g. Claude edited it a moment ago), it must not be
+ * overwritten. The file wins; the app's version is kept for "save anyway".
+ */
+export function darfSchreiben(textJetzt: string | null, gesehen: string | null): boolean {
+  return textJetzt == null || textJetzt === gesehen;
+}
